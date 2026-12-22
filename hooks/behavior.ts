@@ -20,7 +20,7 @@ export type Life = {
   lastStir: number
   isAsleep: boolean
 }
-export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats }
+export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number }
 
 export const FRAME_MS = 100
 
@@ -34,6 +34,7 @@ const EYE_SIZE = 1.22
 const SHUT = 0.2
 const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
+const STRIDE_SPEED = 0.9
 const HEART = '#ff6f91'
 const SPARK = '#ffd75f'
 const AURA_TICKS = 70
@@ -47,6 +48,17 @@ const between = (low: number, high: number) => Math.round(low + Math.random() * 
 
 export const startAct = (life: Life, act: Act): Life => ({ ...life, act, actTick: 0, lastStir: life.tick, isAsleep: false })
 export const stir = (life: Life): Life => (life.isAsleep ? startAct(life, 'stretch') : { ...life, lastStir: life.tick })
+
+const CALM_WOBBLE_TICKS = 45
+const EAGER_WOBBLE_TICKS = 15
+
+export const eggLife = (life: Life, isReady: boolean): Life => {
+  const tick = life.tick + 1
+  const wobbleTick = tick % (isReady ? EAGER_WOBBLE_TICKS : CALM_WOBBLE_TICKS)
+  const isWobbling = wobbleTick < ACT_TICKS.wobble
+
+  return { ...newborn(), tick, act: isWobbling ? 'wobble' : null, actTick: isWobbling ? wobbleTick : 0, gazeX: 0.4 }
+}
 
 const GLANCES: readonly (readonly [number, number])[] = [[0, 0], [0, 0.05], [-0.75, -0.2], [-0.6, 0.35], [0.55, 0.1], [0.15, 0.4], [-0.3, 0]]
 
@@ -98,28 +110,28 @@ export const liveOneTick = (life: Life, situation: Situation): Life => {
 type Pose = {
   hop: number; squash: number; turn: number; lean: number
   headTurn: number; headNod: number; headTilt: number
-  eyeOpen: number; earLift: number; wingLift: number; armLeft: number; armRight: number; tailWag: number; size: number
+  eyeOpen: number; earLift: number; wingLift: number; armLeft: number; armRight: number; tailWag: number; size: number; step: number
 }
 
 const swing = (tick: number, speed: number) => Math.sin(tick * speed)
 const bounce = (progress: number, times: number) => Math.abs(Math.sin(progress * Math.PI * times))
 
-const restingPose = (life: Life, { isWorking, isTalking }: Situation): Pose => {
+const restingPose = (life: Life, { isWorking, isTalking, stride = 0 }: Situation): Pose => {
   const breath = swing(life.tick, life.isAsleep ? 0.1 : 0.2)
   const isBlinking = life.tick >= life.nextBlink && life.tick <= life.nextBlink + BLINK_TICKS
 
   if (life.isAsleep) {
     return {
       hop: 0, squash: 0.07 + breath * 0.025, turn: RESTING_TURN, lean: 0.03, headTurn: -0.1, headNod: 0.34 + breath * 0.03, headTilt: 0.14,
-      eyeOpen: SHUT, earLift: -0.2, wingLift: -0.15, armLeft: 0, armRight: 0, tailWag: 0.2, size: 1,
+      eyeOpen: SHUT, earLift: -0.2, wingLift: -0.15, armLeft: 0, armRight: 0, tailWag: 0.2, size: 1, step: 0,
     }
   }
 
   return {
-    hop: 0,
+    hop: Math.abs(swing(life.tick, STRIDE_SPEED)) * 0.06 * stride,
     squash: breath * 0.014,
     turn: RESTING_TURN + life.gazeX * HALF_BODY_TURN,
-    lean: swing(life.tick, 0.07) * 0.02,
+    lean: swing(life.tick, 0.07) * 0.02 + swing(life.tick, STRIDE_SPEED) * 0.07 * stride,
     headTurn: life.gazeX * 0.62,
     headNod: -life.gazeY * 0.55 + (isTalking ? swing(life.tick, 1.4) * 0.06 : 0),
     headTilt: swing(life.tick, 0.05) * 0.04,
@@ -130,6 +142,7 @@ const restingPose = (life: Life, { isWorking, isTalking }: Situation): Pose => {
     armRight: 0,
     tailWag: swing(life.tick, isWorking ? 0.3 : 0.14) * 0.22,
     size: 1,
+    step: swing(life.tick, STRIDE_SPEED) * 0.55 * stride,
   }
 }
 
@@ -188,6 +201,7 @@ export const placeParts = (life: Life, situation: Situation) => {
     if (joint === 'tail') return yawBy(pose.tailWag)
     if (joint.startsWith('ear')) return rollBy(side * pose.earLift)
     if (joint.startsWith('wing')) return rollBy(side * pose.wingLift)
+    if (joint.startsWith('leg')) return pitchBy(side * pose.step)
     if (joint === 'arm_left') return raiseArm(-pose.armLeft)
     if (joint === 'arm_right') return raiseArm(pose.armRight)
     if (joint.startsWith('eye')) return stretch(EYE_SIZE, 1.15, EYE_SIZE * pose.eyeOpen)

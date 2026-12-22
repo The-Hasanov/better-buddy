@@ -1,5 +1,6 @@
 export type Stats = { energy: number; curiosity: number; kindness: number; cheek: number; courage: number }
 export type Element = 'water' | 'fire' | 'grass' | 'light' | 'chaos' | 'electric' | 'ice' | 'rock'
+export type Size = 'tiny' | 'small' | 'medium' | 'large'
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'legendary'
 
 export type Identity = {
@@ -15,6 +16,7 @@ export type Identity = {
   fears: string
   stats: Stats
   bornAt: number
+  size?: Size
 }
 
 export type PackedPart = { name: string; color: string; pivot: number[]; vertices: string; triangles: string }
@@ -23,8 +25,8 @@ export type PackedModel = { version: 1; id: string; unit: number; parts: PackedP
 export type Act = 'wave' | 'joy' | 'startle' | 'listen' | 'cuddle' | 'giggle' | 'stretch' | 'dance' | 'hatch' | 'wobble' | 'crack'
 export type Cue = { id: number; act: Act }
 export type Visit = { guest: Identity; line: { speaker: 'guest' | 'host'; text: string } | null }
-export type Scene = 'crack' | 'reveal' | 'gallery'
-export type Stage = { scene: Scene; buddyId: string }
+export type Scene = 'crack' | 'reveal' | 'playground'
+export type Stage = { scene: Scene; buddyId: string; isVoidAsked?: boolean; leavingId?: string; news?: string }
 
 declare module 'claude-code' {
   interface PluginState {

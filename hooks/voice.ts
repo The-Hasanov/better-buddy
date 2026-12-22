@@ -1,8 +1,8 @@
 import type { Identity } from '../types'
 import { ELEMENTS } from './elements'
 
-export type Bond = { pets: number; turns: number; lastSeenAt: number }
-export type Occasion = 'hello' | 'return' | 'hatch' | 'done' | 'error' | 'pet' | 'tickle' | 'mention' | 'meet' | 'morning' | 'night' | 'rest'
+export type Bond = { pets: number; turns: number; catches: number; apples: number; lastSeenAt: number }
+export type Occasion = 'hello' | 'return' | 'hatch' | 'done' | 'error' | 'pet' | 'tickle' | 'mention' | 'meet' | 'morning' | 'night' | 'rest' | 'catch' | 'eat'
 
 const LONGEST_LINE = 54
 
@@ -18,6 +18,8 @@ const LINES: Record<Occasion, { kind: readonly string[]; cheeky: readonly string
   morning: { kind: ['Good morning! Did you sleep well?', 'A new day, a clean diff!'], cheeky: ['Coffee first. Then code.', 'You are early. Suspicious.'] },
   night: { kind: ['It is late. I stay with you.', 'Late again? Be kind to yourself.'], cheeky: ['The bugs sleep. Why not you?', 'Night shift again? Bold.'] },
   rest: { kind: ['Stretch with me! You work hard.', 'Drink some water. I wait here.'], cheeky: ['Stand up. Your chair begs you.', 'Blink. Humans must blink.'] },
+  catch: { kind: ['I caught it! Again, again!', 'Good throw! Here it comes back.'], cheeky: ['Too easy. Throw it harder.', 'Did you see that? Pure talent.'] },
+  eat: { kind: ['Crunchy! Thank you.', 'Sweet! You are the best.'], cheeky: ['Mine. All mine.', 'One apple a day keeps the bugs away.'] },
   mention: { kind: ['You said my name!', 'I am listening!'], cheeky: ['Yes? I was busy.', 'That is me!'] },
 }
 
@@ -60,8 +62,8 @@ export const cleanLine = (text: string) => {
 const BAR = 10
 const LABELS = { energy: 'Energy   ', curiosity: 'Curiosity', kindness: 'Kindness ', cheek: 'Cheek    ', courage: 'Courage  ' } as const
 
-const friendshipOf = ({ pets, turns }: Bond) => {
-  const points = pets * 2 + turns
+const friendshipOf = ({ pets, turns, catches, apples }: Bond) => {
+  const points = (pets + catches + apples) * 2 + turns
   if (points > 400) return 'best friends'
   if (points > 120) return 'good friends'
 
@@ -81,7 +83,13 @@ export const describeCard = (identity: Identity, bond: Bond) => [
   `Habit: ${identity.quirk}`,
   `Loves: ${identity.loves}`,
   `Fears: ${identity.fears}`,
-  `Petted ${bond.pets} times · ${bond.turns} turns together`,
+  `Petted ${bond.pets} times · Catches: ${bond.catches}`,
+  `${bond.turns} turns together · Apples: ${bond.apples}`,
+]
+
+export const describeBriefly = ({ stats }: Identity, { pets, catches, apples }: Bond) => [
+  Object.entries(LABELS).map(([stat, label]) => `${label.trim()} ${stats[stat as keyof typeof LABELS]}`).join(' · '),
+  `Petted ${pets} times · Catches: ${catches} · Apples: ${apples}`,
 ]
 
 export const titleOf = ({ name, species, element, rarity }: Identity) => [`${name} the ${species}`, element, rarity].filter(Boolean).join(' · ')

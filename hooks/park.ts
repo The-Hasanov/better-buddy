@@ -1,0 +1,386 @@
+import type { Element, Size as BuddySize } from '../types'
+import { glyphsOf, placeParts } from './behavior'
+import type { Life, Situation } from './behavior'
+import { sparkOf } from './elements'
+import { APPLE, BALL, BALL_RADIUS, NEST, SLIDE, SWING, TREE, turnSwing } from './equipment'
+import { chain, IDENTITY, rollBy, stretch, yawBy } from './matrix'
+import type { Matrix } from './matrix'
+import type { Part } from './mesh'
+import { limitColors } from './palette'
+import { placeOf, swingAngle, VANISH_TICKS } from './play'
+import type { Player, Spot, World } from './play'
+import { EMPTY, packColor, sampleParts, toCell } from './render'
+import type { Cell, Glyph, Size } from './render'
+
+export type Tag = { label: string; color: string; element: Element | null; size: BuddySize }
+export type Egg = { tag: Tag; life: Life; parts: readonly Part[] }
+export type Cast = { world: World; bodies: ReadonlyMap<string, readonly Part[]>; tags: ReadonlyMap<string, Tag>; egg: Egg; eggId: string; selectedId: string; talkingId: string | null }
+export type Area = { id: string; left: number; right: number; top: number; bottom: number; nearness: number }
+type Ground = Size & { horizon: number; rowsPerUnit: number }
+type Overlay = Map<number, Cell>
+type Box = { columns: number; above: number; below: number }
+type Sprite = { columns: number; rows: number; below: number; samples: Int32Array }
+type Actor = Spot & { z: number; sprite: Sprite }
+type Cover = Float32Array
+
+export const GROWTH: Record<BuddySize, number> = { tiny: 0.55, small: 0.7, medium: 0.85, large: 1 }
+
+const SHADOW_RADIUS = { tree: 0.7, slide: 0.9, swing: 0.8, nest: 0.5 } as const
+const PLACE_NAMES = Object.keys(SHADOW_RADIUS) as (keyof typeof SHADOW_RADIUS)[]
+const FAR_SCALE = 0.78
+const FOOT_ROWS = 2
+const EGG_SCALE = 0.72
+const WORDS_PER_CELL = 3
+const SOFT_GAP = 60
+const TAG_PAPER = 0x20301f
+const TAG_INK = 0x14201a
+const POINTER = 0xffffff
+const MOST_FRESH_PLAYERS = 2
+const LIVELY_FRAMES = 2
+const CALM_FRAMES = 6
+const SWING_STEPS = 20
+const ROLL_STEPS = 2
+const CALM_STATS = { energy: 50, curiosity: 50, kindness: 50, cheek: 50, courage: 50 }
+
+const SKY_TOP = 0x6fb7ea
+const SKY_LOW = 0xcfeaf5
+const NEAR_HILL = 0x84bd7c
+const GRASS_FAR = 0x7fc06a
+const GRASS_NEAR = 0x5aa04e
+const SUN = 0xffe27a
+const CLOUD = 0xffffff
+const SHADE = 0x143219
+const VOID_RIMS = [0xd48cff, 0x7a3fd0, 0x3a1a70, 0x120624]
+
+const toPaint = (hex: string) => parseInt(hex.slice(1), 16)
+const mixChannel = (a: number, b: number, shift: number, share: number) => ((a >> shift) & 255) + (((b >> shift) & 255) - ((a >> shift) & 255)) * share
+const mix = (a: number, b: number, share: number) => packColor(mixChannel(a, b, 16, share), mixChannel(a, b, 8, share), mixChannel(a, b, 0, share))
+
+const groundOf = ({ columns, rows }: Size, guestCount: number): Ground => {
+  const crowd = Math.min(1, Math.sqrt(9 / Math.max(1, guestCount)))
+
+  return { columns, rows, horizon: Math.round(rows * 0.34), rowsPerUnit: Math.max(3.2, Math.min(9.5, rows / 4.8, columns / 17) * crowd) }
+}
+
+export const halfWidthOf = (size: Size, guestCount: number) => size.columns / 4 / groundOf(size, guestCount).rowsPerUnit
+
+const project = ({ columns, rows, horizon, rowsPerUnit }: Ground, { x, y }: Spot, z = 0) => {
+  const scale = FAR_SCALE + (1 - FAR_SCALE) * y
+
+  return { column: columns / 2 + x * 2 * rowsPerUnit * scale, row: horizon + y * (rows - horizon - FOOT_ROWS) - z * rowsPerUnit * scale, scale }
+}
+
+const unitAt = (ground: Ground, spot: Spot) => ground.rowsPerUnit * project(ground, spot).scale
+
+const isInside = (x: number, y: number, radiusX: number, radiusY: number) => (x / radiusX) ** 2 + (y / radiusY) ** 2 <= 1
+
+const paintEllipse = (samples: Int32Array, { columns, rows }: Size, column: number, row: number, radiusX: number, radiusY: number, paint: (under: number, x: number, y: number) => number) => {
+  for (let y = Math.max(0, Math.floor((row - radiusY) * 2)); y < Math.min(rows * 2, (row + radiusY) * 2); y += 1) {
+    for (let x = Math.max(0, Math.floor((column - radiusX) * 2)); x < Math.min(columns * 2, (column + radiusX) * 2); x += 1) {
+      const awayX = (x + 0.5) / 2 - column
+      const awayY = (y + 0.5) / 2 - row
+      const at = y * columns * 2 + x
+      if (isInside(awayX, awayY, radiusX, radiusY)) samples[at] = paint(samples[at]!, awayX / radiusX, awayY / radiusY)
+    }
+  }
+}
+
+const paintMeadow = (ground: Ground): Int32Array => {
+  const { columns, rows, horizon, rowsPerUnit } = ground
+  const samples = new Int32Array(columns * rows * 4)
+  const hill = (column: number, height: number, length: number, shift: number) => horizon - height * rowsPerUnit * (0.6 + 0.4 * Math.sin(column / (length * rowsPerUnit) + shift))
+
+  for (let y = 0; y < rows * 2; y += 1) {
+    const row = y / 2
+    const sky = mix(SKY_TOP, SKY_LOW, Math.min(1, row / horizon))
+    const grass = mix(GRASS_FAR, GRASS_NEAR, Math.max(0, (Math.floor(row) - horizon) / (rows - horizon)))
+    for (let x = 0; x < columns * 2; x += 1) samples[y * columns * 2 + x] = row < horizon ? sky : grass
+  }
+
+  const unit = rowsPerUnit
+  paintEllipse(samples, ground, columns * 0.86, unit * 0.75, unit * 0.9, unit * 0.45, () => SUN)
+  for (const [at, high, size] of [[0.42, 0.45, 1]] as const) {
+    for (const [shift, lift, wide] of [[-0.8, 0.08, 0.8], [0, 0, 1], [0.85, 0.1, 0.7]] as const) {
+      paintEllipse(samples, ground, columns * at + shift * unit * size, unit * (high + lift), unit * wide * size, unit * 0.24 * size, () => CLOUD)
+    }
+  }
+
+  for (let y = 0; y < horizon * 2; y += 1) {
+    for (let x = 0; x < columns * 2; x += 1) {
+      if (y / 2 >= hill(x / 2, 0.4, 1.7, 3)) samples[y * columns * 2 + x] = NEAR_HILL
+    }
+  }
+
+  return samples
+}
+
+const setCell = (words: Uint32Array, at: number, cell: Cell) => {
+  const { text, ink, paper } = limitColors(cell)
+  words[at * WORDS_PER_CELL] = text.codePointAt(0)!
+  words[at * WORDS_PER_CELL + 1] = ink
+  words[at * WORDS_PER_CELL + 2] = paper
+}
+
+const drawSprite = (unit: number, parts: readonly Part[], place: (part: Part) => Matrix, box: Box): Sprite => {
+  const columns = Math.ceil(box.columns * unit * 2)
+  const rows = Math.ceil((box.above + box.below) * unit)
+  const below = box.below * unit
+
+  return { columns, rows, below, samples: sampleParts(parts, place, { columns, rows, rowsPerUnit: unit, floorRows: below }) }
+}
+
+const pasteSprite = (samples: Int32Array, ground: Ground, { x, y, z, sprite }: Actor, cover?: Cover) => {
+  const { column, row } = project(ground, { x, y }, z)
+  const left = Math.round((column - sprite.columns / 2) * 2)
+  const top = Math.round((row - sprite.rows + sprite.below) * 2)
+  const width = ground.columns * 2
+  const spriteWidth = sprite.columns * 2
+  const firstX = Math.max(0, -left)
+  const lastX = Math.min(spriteWidth, width - left)
+  const lastY = Math.min(sprite.rows * 2, ground.rows * 2 - top)
+
+  for (let spriteY = Math.max(0, -top); spriteY < lastY; spriteY += 1) {
+    const from = spriteY * spriteWidth
+    const to = (top + spriteY) * width + left
+    for (let spriteX = firstX; spriteX < lastX; spriteX += 1) {
+      const paint = sprite.samples[from + spriteX]!
+      if (paint === EMPTY) continue
+
+      samples[to + spriteX] = paint
+      if (cover) cover[((top + spriteY) >> 1) * ground.columns + ((left + spriteX) >> 1)] = y
+    }
+  }
+}
+
+const stillLife = () => IDENTITY
+const only = (parts: readonly Part[], isWanted: (joint: string) => boolean) => parts.filter(({ joint }) => isWanted(joint))
+const SWING_FRAME = only(SWING, joint => joint !== 'seat')
+const SWING_SEAT = only(SWING, joint => joint === 'seat')
+const SWING_BOX: Box = { columns: 2.6, above: 2.05, below: 0.25 }
+const BACKDROP = [
+  { name: 'tree', parts: TREE, box: { columns: 2.4, above: 2.6, below: 0.25 } },
+  { name: 'slide', parts: SLIDE, box: { columns: 2.7, above: 1.7, below: 0.25 } },
+  { name: 'swing', parts: SWING_FRAME, box: SWING_BOX },
+] as const
+
+type Landscape = { key: string; samples: Int32Array; words: Uint32Array; sprites: Map<string, Sprite> }
+let landscape: Landscape | null = null
+
+const cellAt = (samples: Int32Array, width: number, at: number) => toCell(samples[at]!, samples[at + 1]!, samples[at + width]!, samples[at + width + 1]!, SOFT_GAP)
+
+const landscapeOf = (ground: Ground, halfWidth: number): Landscape => {
+  const key = JSON.stringify([ground, halfWidth])
+  if (landscape?.key === key) return landscape
+
+  const samples = paintMeadow(ground)
+  for (const name of PLACE_NAMES) dropShadow(samples, ground, placeOf(halfWidth, name), 0, SHADOW_RADIUS[name])
+  for (const { name, parts, box } of BACKDROP) {
+    const spot = placeOf(halfWidth, name)
+    pasteSprite(samples, ground, { ...spot, z: 0, sprite: drawSprite(unitAt(ground, spot), parts, stillLife, box) })
+  }
+
+  const words = new Uint32Array(ground.columns * ground.rows * WORDS_PER_CELL)
+  for (let row = 0; row < ground.rows; row += 1) {
+    for (let column = 0; column < ground.columns; column += 1) {
+      setCell(words, row * ground.columns + column, cellAt(samples, ground.columns * 2, row * ground.columns * 4 + column * 2))
+    }
+  }
+  landscape = { key, samples, words, sprites: new Map() }
+
+  return landscape
+}
+
+const vanishShare = ({ task }: Player) => (task.kind === 'vanish' ? task.tick / VANISH_TICKS : 0)
+
+const placePlayer = (player: Player, parts: readonly Part[], growth: number, talkingId: string | null) => {
+  const situation: Situation = { isWorking: false, isTyping: false, isTalking: player.id === talkingId, pointer: null, stats: player.stats, stride: player.stride }
+  const share = vanishShare(player)
+  const size = growth * (1 - Math.max(0, share - 0.35) / 0.65)
+  const stance = chain(stretch(size, size, size), rollBy(player.roll), yawBy(player.facing + share * share * 14))
+  const place = placeParts(player.life, situation)(parts)
+
+  return (part: Part) => chain(stance, place(part))
+}
+
+const dropShadow = (samples: Int32Array, ground: Ground, spot: Spot, z: number, radius: number) => {
+  const { column, row, scale } = project(ground, spot)
+  const size = (radius * ground.rowsPerUnit * scale) / (1 + z * 0.8)
+  paintEllipse(samples, ground, column, row, size * 2, size * 0.36, under => mix(under, SHADE, 0.32))
+}
+
+const openVoid = (samples: Int32Array, ground: Ground, player: Player) => {
+  const share = vanishShare(player)
+  const { column, row, scale } = project(ground, player)
+  const size = Math.max(0.01, Math.min(1, share * 4, (1 - share) * 6)) * ground.rowsPerUnit * scale
+  paintEllipse(samples, ground, column, row, size * 1.7, size * 0.5, (_, x, y) => {
+    const swirl = Math.hypot(x, y) + Math.sin(Math.atan2(y, x) * 3 + share * 30) * 0.09
+
+    return VOID_RIMS[Math.min(VOID_RIMS.length - 1, Math.max(0, Math.floor((1 - swirl) * 6)))]!
+  })
+}
+
+const PLAYER_BOX: Box = { columns: 1.7, above: 1.5, below: 0.25 }
+
+type Portrait = { sprite: Sprite; paintedAt: number }
+const portraits = new Map<string, Portrait>()
+let paintings = 0
+
+const isLively = ({ stride, life, task }: Player) => stride > 0 || life.act !== null || task.kind === 'ride' || task.kind === 'vanish'
+
+const refreshPortraits = ({ world, bodies, tags, talkingId }: Cast, ground: Ground) => {
+  paintings += 1
+  const ageOf = ({ id }: Player) => paintings - (portraits.get(id)?.paintedAt ?? -Infinity)
+  const isDue = (player: Player) => ageOf(player) >= (isLively(player) ? LIVELY_FRAMES : CALM_FRAMES)
+  const stalest = world.players.filter(player => bodies.has(player.id) && isDue(player)).toSorted((a, b) => ageOf(b) - ageOf(a))
+
+  stalest.forEach((player, at) => {
+    if (at >= MOST_FRESH_PLAYERS && portraits.has(player.id)) return
+
+    const parts = bodies.get(player.id)!
+    const place = placePlayer(player, parts, GROWTH[tags.get(player.id)?.size ?? 'large'], talkingId)
+    portraits.set(player.id, { sprite: drawSprite(unitAt(ground, player), parts, place, PLAYER_BOX), paintedAt: paintings })
+  })
+}
+
+const actorsOf = ({ world, egg }: Cast, ground: Ground, sprites: Map<string, Sprite>): Actor[] => {
+  const { halfWidth, ball, players, apples } = world
+  const recall = (key: string, spot: Spot, parts: readonly Part[], place: (part: Part) => Matrix, box: Box, z = 0): Actor => {
+    const sprite = sprites.get(key) ?? drawSprite(unitAt(ground, spot), parts, place, box)
+    sprites.set(key, sprite)
+
+    return { ...spot, z, sprite }
+  }
+  const rider = players.find(({ task }) => task.kind === 'ride' && task.station === 'swing')?.task
+  const angle = rider?.kind === 'ride' ? Math.round(swingAngle(rider.tick) * SWING_STEPS) / SWING_STEPS : 0
+  const spin = Math.round(ball.roll * ROLL_STEPS) % 12
+  const nest = placeOf(halfWidth, 'nest')
+  const eggSize = stretch(EGG_SCALE, EGG_SCALE, EGG_SCALE)
+  const placeEgg = placeParts(egg.life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: CALM_STATS })(egg.parts)
+  const ballSprite = recall(`ball ${spin}`, { x: 0, y: 1 }, BALL, () => rollBy(spin / ROLL_STEPS), { columns: 0.5, above: 0.25, below: 0.25 }).sprite
+  const appleSprite = recall('apple', { x: 0, y: 0.3 }, APPLE, stillLife, { columns: 0.4, above: 0.25, below: 0.2 }).sprite
+
+  return [
+    recall(`seat ${angle}`, placeOf(halfWidth, 'swing'), SWING_SEAT, turnSwing(angle), SWING_BOX),
+    recall('nest', nest, NEST, stillLife, { columns: 1.3, above: 0.6, below: 0.25 }),
+    recall(`egg ${egg.tag.element} ${egg.life.act ? egg.life.actTick : 'calm'}`, { x: nest.x, y: nest.y + 0.001 }, egg.parts, part => chain(eggSize, placeEgg(part)), PLAYER_BOX, 0.14),
+    { x: ball.x, y: ball.y, z: ball.z + BALL_RADIUS, sprite: ballSprite },
+    ...apples.filter(({ place }) => place !== 'gone').map(({ x, y, z }): Actor => ({ x, y, z, sprite: appleSprite })),
+    ...players.flatMap(({ id, x, y, z }): Actor[] => {
+      const portrait = portraits.get(id)
+
+      return portrait ? [{ x, y, z, sprite: portrait.sprite }] : []
+    }),
+  ]
+}
+
+const areaOf = (id: string, ground: Ground, spot: Spot, z: number, growth: number): Area => {
+  const { column, row, scale } = project(ground, spot, z)
+  const unit = ground.rowsPerUnit * scale * growth
+
+  return { id, left: column - unit, right: column + unit, top: row - unit * 1.1, bottom: row + 1.5, nearness: spot.y }
+}
+
+const write = (overlay: Overlay, { columns, rows }: Size, text: string, column: number, row: number, ink: number, paper = EMPTY, isClear = (_at: number) => true) => {
+  const left = Math.max(0, Math.min(columns - text.length, Math.round(column - text.length / 2)))
+  if (row < 0 || row >= rows) return
+
+  const cells = [...text].map((letter, index) => ({ at: row * columns + left + index, letter }))
+  if (cells.every(({ at }) => isClear(at))) for (const { at, letter } of cells) overlay.set(at, { text: letter, ink, paper })
+}
+
+const overlayFor = ({ world, tags, egg, eggId, selectedId }: Cast, areas: readonly Area[], ground: Ground, cover: Cover): Overlay => {
+  const overlay: Overlay = new Map()
+  const floatGlyphs = (glyphs: readonly Glyph[], { left, right, top, bottom }: Area) => {
+    for (const { text, color, x, y } of glyphs) write(overlay, ground, text, left + x * (right - left), Math.round(top + (y - 0.15) * (bottom - top)), toPaint(color))
+  }
+  const nameAreas = areas.toSorted((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId) || a.nearness - b.nearness)
+
+  for (const player of world.players.filter(candidate => vanishShare(candidate) === 0)) {
+    const area = areas.find(({ id }) => id === player.id)
+    const isExpressive = player.life.act !== null || player.life.isAsleep
+    if (area && isExpressive) floatGlyphs(glyphsOf(player.life, tags.get(player.id)?.element ?? null), area)
+  }
+  for (const area of nameAreas) {
+    const player = world.players.find(({ id }) => id === area.id)
+    const tag = area.id === eggId ? egg.tag : tags.get(area.id)
+    if (!tag || (player && vanishShare(player) > 0)) continue
+
+    const isSelected = area.id === selectedId
+    const center = (area.left + area.right) / 2
+    write(overlay, ground, ` ${tag.label} `, center, Math.min(ground.rows - 1, Math.round(area.bottom - 0.5)), isSelected ? TAG_INK : toPaint(tag.color), isSelected ? toPaint(tag.color) : TAG_PAPER, at => isSelected || cover[at]! <= area.nearness + 0.002)
+    if (isSelected) write(overlay, ground, '▼', center, Math.max(0, Math.round(area.top - 1)), POINTER)
+  }
+  for (const player of world.players.filter(candidate => vanishShare(candidate) > 0.3)) {
+    const area = areas.find(({ id }) => id === player.id)
+    const { glyph } = sparkOf('chaos')
+    const drift = vanishShare(player)
+    if (area) floatGlyphs([[0.2, 0.9], [0.75, 0.7], [0.5, 0.5]].map(([x, y]) => ({ text: glyph, color: '#d48cff', x: x! + Math.sin(drift * 20 + y! * 9) * 0.1, y: y! - drift * 0.4 })), area)
+  }
+
+  return overlay
+}
+
+export const areasOf = ({ world, tags, eggId }: Cast, size: Size): Area[] => {
+  const ground = groundOf(size, world.players.length)
+
+  return [
+    ...world.players.filter(({ task }) => task.kind !== 'vanish').map(player => areaOf(player.id, ground, player, player.z, GROWTH[tags.get(player.id)?.size ?? 'large'])),
+    areaOf(eggId, ground, placeOf(world.halfWidth, 'nest'), 0, EGG_SCALE),
+  ]
+}
+
+export const spotAt = (size: Size, guestCount: number, column: number, row: number): Spot | null => {
+  const ground = groundOf(size, guestCount)
+  const lawnRows = ground.rows - ground.horizon - FOOT_ROWS
+  if (lawnRows <= 0 || row < ground.horizon) return null
+
+  const y = (row - ground.horizon) / lawnRows
+
+  return { x: (column - ground.columns / 2) / 2 / unitAt(ground, { x: 0, y }), y }
+}
+
+export const treePointAt = (size: Size, { halfWidth, players }: World, column: number, row: number) => {
+  const ground = groundOf(size, players.length)
+  const tree = placeOf(halfWidth, 'tree')
+  const trunk = project(ground, tree)
+  const unit = unitAt(ground, tree)
+
+  return { x: tree.x + (column - trunk.column) / 2 / unit, z: (trunk.row - row) / unit }
+}
+
+export const findAt = (areas: readonly Area[], column: number, row: number) =>
+  areas.filter(({ left, right, top, bottom }) => column >= left && column <= right && row >= top && row <= bottom).toSorted((a, b) => b.nearness - a.nearness)[0]?.id
+
+export const renderPark = (cast: Cast, size: Size): Uint32Array => {
+  const { world } = cast
+  const ground = groundOf(size, world.players.length)
+  const { columns, rows } = ground
+  const scenery = landscapeOf(ground, world.halfWidth)
+  const wild = scenery.samples
+  const samples = wild.slice()
+  const words = scenery.words.slice()
+  const width = columns * 2
+
+  dropShadow(samples, ground, world.ball, world.ball.z, 0.17)
+  for (const player of world.players) {
+    if (vanishShare(player) > 0) openVoid(samples, ground, player)
+    else dropShadow(samples, ground, player, player.z, 0.42 * GROWTH[cast.tags.get(player.id)?.size ?? 'large'])
+  }
+  const cover: Cover = new Float32Array(columns * rows)
+  refreshPortraits(cast, ground)
+  for (const actor of actorsOf(cast, ground, scenery.sprites).toSorted((a, b) => a.y - b.y)) pasteSprite(samples, ground, actor, cover)
+
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const at = row * width * 2 + column * 2
+      const below = at + width
+      const isWild = samples[at] === wild[at] && samples[at + 1] === wild[at + 1] && samples[below] === wild[below] && samples[below + 1] === wild[below + 1]
+      if (!isWild) setCell(words, row * columns + column, cellAt(samples, width, at))
+    }
+  }
+  for (const [at, { text, ink, paper }] of overlayFor(cast, areasOf(cast, size), ground, cover)) {
+    setCell(words, at, { text, ink, paper: paper === EMPTY ? words[at * WORDS_PER_CELL + 2]! : paper })
+  }
+
+  return words
+}

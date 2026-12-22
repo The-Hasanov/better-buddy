@@ -1,176 +1,243 @@
-import type { Matrix } from './matrix'
+import type { Matrix, Vector } from './matrix'
 import type { Part } from './mesh'
 
 export type Size = { columns: number; rows: number }
 export type Run = { text: string; color?: string; backgroundColor?: string }
 export type Glyph = { text: string; color: string; x: number; y: number }
-type Paint = readonly [number, number, number]
-type Sample = Paint | undefined
+export type View = Size & { rowsPerUnit: number; floorRows: number }
+export type Cell = { text: string; ink: number; paper: number }
 type Fineness = { x: number; y: number }
+type Lens = { width: number; height: number; scale: number; floor: number }
 
+export const EMPTY = -1
 const LARGE_ROWS = 16
 const SMOOTH: Fineness = { x: 2, y: 4 }
 const QUICK: Fineness = { x: 1, y: 2 }
 const VIEW_HEIGHT = 1.24
-const VIEW_FLOOR = -0.07
+const VIEW_FLOOR = 0.07
 const CAMERA_DISTANCE = 5
 const CAMERA_PITCH = 0.17
-const LIGHT: Paint = [-0.44, 0.68, -0.59]
+const LIGHT: Vector = [-0.44, 0.68, -0.59]
 const COLOR_STEP = 12
+const EDGE_GAP = 150
 const QUADRANTS = [' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█']
+const FULL = 15
 
-const placeVertices = ({ positions, normals }: Part, matrix: Matrix, width: number, height: number) => {
+export const invertText = (text: string) => {
+  const mask = QUADRANTS.indexOf(text)
+
+  return mask < 0 ? undefined : QUADRANTS[FULL - mask]
+}
+
+const toByte = (value: number) => (value <= 0 ? 0 : value >= 255 ? 255 : Math.round(value))
+export const packColor = (red: number, green: number, blue: number) => (toByte(red) << 16) | (toByte(green) << 8) | toByte(blue)
+
+const placeVertices = ({ positions, normals }: Part, matrix: Matrix, { width, height, scale, floor }: Lens) => {
   const placed = new Float32Array((positions.length / 3) * 4)
-  const [pitchCos, pitchSin] = [Math.cos(CAMERA_PITCH), Math.sin(CAMERA_PITCH)]
-  const scale = height / VIEW_HEIGHT
+  const pitchCos = Math.cos(CAMERA_PITCH)
+  const pitchSin = Math.sin(CAMERA_PITCH)
+  const m0 = matrix[0], m1 = matrix[1], m2 = matrix[2], m3 = matrix[3]
+  const m4 = matrix[4], m5 = matrix[5], m6 = matrix[6], m7 = matrix[7]
+  const m8 = matrix[8], m9 = matrix[9], m10 = matrix[10], m11 = matrix[11]
+  const lightX = LIGHT[0]
+  const lightY = LIGHT[1] * pitchSin + LIGHT[2] * pitchCos
+  const lightZ = LIGHT[1] * pitchCos - LIGHT[2] * pitchSin
 
   for (let from = 0, to = 0; from < positions.length; from += 3, to += 4) {
-    const [px, py, pz] = [positions[from]!, positions[from + 1]!, positions[from + 2]!]
-    const [nx, ny, nz] = [normals[from]!, normals[from + 1]!, normals[from + 2]!]
-    const x = matrix[0] * px + matrix[1] * py + matrix[2] * pz + matrix[3]
-    const y = matrix[4] * px + matrix[5] * py + matrix[6] * pz + matrix[7]
-    const z = matrix[8] * px + matrix[9] * py + matrix[10] * pz + matrix[11]
-    const normalX = matrix[0] * nx + matrix[1] * ny + matrix[2] * nz
-    const normalY = matrix[4] * nx + matrix[5] * ny + matrix[6] * nz
-    const normalZ = matrix[8] * nx + matrix[9] * ny + matrix[10] * nz
-    const up = z * pitchCos + y * pitchSin
+    const px = positions[from]!, py = positions[from + 1]!, pz = positions[from + 2]!
+    const nx = normals[from]!, ny = normals[from + 1]!, nz = normals[from + 2]!
+    const x = m0 * px + m1 * py + m2 * pz + m3
+    const y = m4 * px + m5 * py + m6 * pz + m7
+    const z = m8 * px + m9 * py + m10 * pz + m11
+    const normalX = m0 * nx + m1 * ny + m2 * nz
+    const normalY = m4 * nx + m5 * ny + m6 * nz
+    const normalZ = m8 * nx + m9 * ny + m10 * nz
     const depth = y * pitchCos - z * pitchSin
-    const zoom = CAMERA_DISTANCE / (CAMERA_DISTANCE + depth)
+    const zoom = (CAMERA_DISTANCE / (CAMERA_DISTANCE + depth)) * scale
     const length = Math.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ) || 1
-    const lit =
-      (normalX * LIGHT[0] + (normalZ * pitchCos + normalY * pitchSin) * LIGHT[1] + (normalY * pitchCos - normalZ * pitchSin) * LIGHT[2]) / length
 
-    placed[to] = width / 2 + x * zoom * scale
-    placed[to + 1] = height - (up * zoom - VIEW_FLOOR) * scale
+    placed[to] = width / 2 + x * zoom
+    placed[to + 1] = height - floor - (z * pitchCos + y * pitchSin) * zoom
     placed[to + 2] = depth
-    placed[to + 3] = lit
+    placed[to + 3] = (normalX * lightX + normalY * lightY + normalZ * lightZ) / length
   }
 
   return placed
-}
-
-const toneOf = (color: Paint, lit: number, isGlowing: boolean): Paint => {
-  if (isGlowing) return color
-
-  const strength = 0.5 + 0.56 * Math.max(0, lit)
-  const shine = Math.max(0, lit) ** 18 * 46
-
-  return [color[0] * strength + shine, color[1] * strength + shine, color[2] * strength + shine]
 }
 
 const createCanvas = (width: number, height: number) => ({
   width,
   height,
   depths: new Float32Array(width * height).fill(Infinity),
-  paints: new Array<Sample>(width * height),
+  lights: new Float32Array(width * height),
+  owners: new Uint8Array(width * height),
 })
 
 type Canvas = ReturnType<typeof createCanvas>
 
-const drawPart = (canvas: Canvas, part: Part, matrix: Matrix) => {
-  const { width, height, depths, paints } = canvas
-  const placed = placeVertices(part, matrix, width, height)
-  const { triangles, color, isGlowing } = part
-
+const drawPart = ({ width, height, depths, lights, owners }: Canvas, { triangles }: Part, owner: number, placed: Float32Array) => {
   for (let at = 0; at < triangles.length; at += 3) {
-    const [a, b, c] = [triangles[at]! * 4, triangles[at + 1]! * 4, triangles[at + 2]! * 4]
-    const [ax, ay, bx, by, cx, cy] = [placed[a]!, placed[a + 1]!, placed[b]!, placed[b + 1]!, placed[c]!, placed[c + 1]!]
-    const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+    const a = triangles[at]! * 4
+    const b = triangles[at + 1]! * 4
+    const c = triangles[at + 2]! * 4
+    const ax = placed[a]!, ay = placed[a + 1]!
+    const abX = placed[b]! - ax, abY = placed[b + 1]! - ay
+    const acX = placed[c]! - ax, acY = placed[c + 1]! - ay
+    const area = abX * acY - acX * abY
+    if (area < 1e-9 && area > -1e-9) continue
 
-    if (Math.abs(area) < 1e-9) continue
-
-    const left = Math.max(0, Math.floor(Math.min(ax, bx, cx)))
-    const right = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx)))
-    const top = Math.max(0, Math.floor(Math.min(ay, by, cy)))
-    const bottom = Math.min(height - 1, Math.ceil(Math.max(ay, by, cy)))
+    const left = Math.max(0, Math.floor(ax + Math.min(0, abX, acX)))
+    const right = Math.min(width - 1, Math.ceil(ax + Math.max(0, abX, acX)))
+    const top = Math.max(0, Math.floor(ay + Math.min(0, abY, acY)))
+    const bottom = Math.min(height - 1, Math.ceil(ay + Math.max(0, abY, acY)))
+    const depthA = placed[a + 2]!, depthAB = placed[b + 2]! - depthA, depthAC = placed[c + 2]! - depthA
+    const lightA = placed[a + 3]!, lightAB = placed[b + 3]! - lightA, lightAC = placed[c + 3]! - lightA
 
     for (let y = top; y <= bottom; y += 1) {
+      const awayY = y + 0.5 - ay
       for (let x = left; x <= right; x += 1) {
-        const shareB = ((x + 0.5 - ax) * (cy - ay) - (cx - ax) * (y + 0.5 - ay)) / area
-        const shareC = ((bx - ax) * (y + 0.5 - ay) - (x + 0.5 - ax) * (by - ay)) / area
-        const shareA = 1 - shareB - shareC
+        const awayX = x + 0.5 - ax
+        const shareB = (awayX * acY - acX * awayY) / area
+        if (shareB < 0) continue
 
-        if (shareA < 0 || shareB < 0 || shareC < 0) continue
+        const shareC = (abX * awayY - awayX * abY) / area
+        if (shareC < 0 || shareB + shareC > 1) continue
 
-        const depth = shareA * placed[a + 2]! + shareB * placed[b + 2]! + shareC * placed[c + 2]!
+        const depth = depthA + shareB * depthAB + shareC * depthAC
         const pixel = y * width + x
+        if (depth >= depths[pixel]!) continue
 
-        if (depth < depths[pixel]!) {
-          depths[pixel] = depth
-          paints[pixel] = toneOf(color, shareA * placed[a + 3]! + shareB * placed[b + 3]! + shareC * placed[c + 3]!, isGlowing)
-        }
+        depths[pixel] = depth
+        lights[pixel] = lightA + shareB * lightAB + shareC * lightAC
+        owners[pixel] = owner
       }
     }
   }
 }
 
-const EDGE_GAP = 150
+const toneOf = ({ color, isGlowing }: Part, light: number) => {
+  if (isGlowing) return packColor(color[0], color[1], color[2])
 
-const meanOf = (paints: readonly Paint[]) =>
-  [0, 1, 2].map(axis => paints.reduce((sum, paint) => sum + paint[axis]!, 0) / paints.length) as unknown as Paint
+  const lit = light > 0 ? light : 0
+  const strength = 0.5 + 0.56 * lit
+  const shine = lit ** 18 * 46
 
-const gapBetween = (a: Paint, b: Paint) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
-
-const farthestPair = (paints: readonly Paint[]): [Paint, Paint] => {
-  let pair: [Paint, Paint] = [paints[0]!, paints[0]!]
-
-  for (const first of paints) for (const second of paints) if (gapBetween(first, second) > gapBetween(...pair)) pair = [first, second]
-
-  return pair
+  return packColor(color[0] * strength + shine, color[1] * strength + shine, color[2] * strength + shine)
 }
 
-const dominantOf = (samples: readonly Sample[]): Sample => {
-  const filled = samples.filter(sample => sample !== undefined)
+export const gapBetween = (a: number, b: number) =>
+  Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255))
 
-  if (filled.length === 0 || filled.length * 2 < samples.length) return undefined
+const group = new Int32Array(SMOOTH.x * SMOOTH.y)
 
-  const [first, second] = farthestPair(filled)
-  if (gapBetween(first, second) < EDGE_GAP) return meanOf(filled)
-
-  const nearFirst = filled.filter(paint => gapBetween(paint, first) <= gapBetween(paint, second))
-  const nearSecond = filled.filter(paint => gapBetween(paint, first) > gapBetween(paint, second))
-
-  return meanOf(nearFirst.length >= nearSecond.length ? nearFirst : nearSecond)
-}
-
-const shrink = ({ width, height, paints }: Canvas, fine: Fineness) => {
-  const small: Sample[] = []
-
-  for (let y = 0; y < height; y += fine.y) {
-    for (let x = 0; x < width; x += fine.x) {
-      const group: Sample[] = []
-      for (let dy = 0; dy < fine.y; dy += 1) for (let dx = 0; dx < fine.x; dx += 1) group.push(paints[(y + dy) * width + x + dx])
-      small.push(dominantOf(group))
+const farthestFrom = (paint: number, count: number) => {
+  let farthest = paint
+  let widest = 0
+  for (let at = 0; at < count; at += 1) {
+    const gap = gapBetween(paint, group[at]!)
+    if (gap > widest) {
+      widest = gap
+      farthest = group[at]!
     }
   }
 
-  return small
+  return farthest
 }
 
-const toHex = (paint: Paint) =>
-  `#${paint.map(channel => Math.max(0, Math.min(255, Math.round(channel / COLOR_STEP) * COLOR_STEP)).toString(16).padStart(2, '0')).join('')}`
+const meanNear = (near: number, far: number, count: number) => {
+  let red = 0, green = 0, blue = 0, members = 0
+  for (let at = 0; at < count; at += 1) {
+    const paint = group[at]!
+    if (near !== far && gapBetween(paint, near) > gapBetween(paint, far)) continue
 
-const maskOf = (quad: readonly Sample[], isInk: (sample: Sample) => boolean) =>
-  quad.reduce((mask, sample, index) => (isInk(sample) ? mask | (1 << index) : mask), 0)
-
-const toCell = (quad: readonly Sample[]): Run => {
-  const filled = quad.filter(sample => sample !== undefined)
-
-  if (filled.length === 0) return { text: ' ' }
-
-  if (filled.length < quad.length) {
-    return { text: QUADRANTS[maskOf(quad, sample => sample !== undefined)]!, color: toHex(meanOf(filled)) }
+    red += paint >> 16
+    green += (paint >> 8) & 255
+    blue += paint & 255
+    members += 1
   }
 
-  const [ink, paper] = farthestPair(filled)
-  const isInk = (sample: Sample) => sample !== undefined && gapBetween(sample, ink) <= gapBetween(sample, paper)
-  const inked = filled.filter(isInk)
-  const rest = filled.filter(sample => !isInk(sample))
-
-  if (rest.length === 0) return { text: '█', color: toHex(meanOf(inked)) }
-
-  return { text: QUADRANTS[maskOf(quad, isInk)]!, color: toHex(meanOf(inked)), backgroundColor: toHex(meanOf(rest)) }
+  return { paint: packColor(red / members, green / members, blue / members), members }
 }
+
+const dominantOf = (count: number) => {
+  const first = farthestFrom(group[0]!, count)
+  const second = farthestFrom(first, count)
+  if (gapBetween(first, second) < EDGE_GAP) return meanNear(first, first, count).paint
+
+  const nearFirst = meanNear(first, second, count)
+
+  return nearFirst.members * 2 >= count ? nearFirst.paint : meanNear(second, first, count).paint
+}
+
+const shrink = ({ width, height, depths, lights, owners }: Canvas, parts: readonly Part[], fine: Fineness) => {
+  const samples = new Int32Array((width / fine.x) * (height / fine.y)).fill(EMPTY)
+  const groupSize = fine.x * fine.y
+  let sample = 0
+
+  for (let y = 0; y < height; y += fine.y) {
+    for (let x = 0; x < width; x += fine.x) {
+      let count = 0
+      for (let dy = 0; dy < fine.y; dy += 1) {
+        for (let dx = 0; dx < fine.x; dx += 1) {
+          const pixel = (y + dy) * width + x + dx
+          if (depths[pixel] === Infinity) continue
+
+          group[count] = toneOf(parts[owners[pixel]!]!, lights[pixel]!)
+          count += 1
+        }
+      }
+      if (count > 0 && count * 2 >= groupSize) samples[sample] = dominantOf(count)
+      sample += 1
+    }
+  }
+
+  return samples
+}
+
+const roundPaint = (paint: number) =>
+  packColor(Math.round((paint >> 16) / COLOR_STEP) * COLOR_STEP, Math.round(((paint >> 8) & 255) / COLOR_STEP) * COLOR_STEP, Math.round((paint & 255) / COLOR_STEP) * COLOR_STEP)
+
+const cornerBit = (corner: number, isInk: boolean) => (isInk ? 1 << corner : 0)
+
+export const toCell = (a: number, b: number, c: number, d: number, softGap = 0): Cell => {
+  if (a === b && b === c && c === d) return a === EMPTY ? { text: ' ', ink: EMPTY, paper: EMPTY } : { text: '█', ink: roundPaint(a), paper: EMPTY }
+
+  let count = 0
+  if (a !== EMPTY) group[count++] = a
+  if (b !== EMPTY) group[count++] = b
+  if (c !== EMPTY) group[count++] = c
+  if (d !== EMPTY) group[count++] = d
+
+  if (count < 4) {
+    const mask = cornerBit(0, a !== EMPTY) | cornerBit(1, b !== EMPTY) | cornerBit(2, c !== EMPTY) | cornerBit(3, d !== EMPTY)
+
+    return { text: QUADRANTS[mask]!, ink: roundPaint(meanNear(a, a, count).paint), paper: EMPTY }
+  }
+
+  const ink = farthestFrom(a, count)
+  const paper = farthestFrom(ink, count)
+  if (gapBetween(ink, paper) < softGap) return { text: '█', ink: roundPaint(meanNear(ink, ink, count).paint), paper: EMPTY }
+
+  const isInk = (paint: number) => gapBetween(paint, ink) <= gapBetween(paint, paper)
+  const mask = cornerBit(0, isInk(a)) | cornerBit(1, isInk(b)) | cornerBit(2, isInk(c)) | cornerBit(3, isInk(d))
+  if (mask === FULL) return { text: '█', ink: roundPaint(meanNear(ink, ink, count).paint), paper: EMPTY }
+
+  const inked = roundPaint(meanNear(ink, paper, count).paint)
+  let red = 0, green = 0, blue = 0, members = 0
+  for (let at = 0; at < count; at += 1) {
+    const paint = group[at]!
+    if (isInk(paint)) continue
+
+    red += paint >> 16
+    green += (paint >> 8) & 255
+    blue += paint & 255
+    members += 1
+  }
+
+  return { text: QUADRANTS[mask]!, ink: inked, paper: roundPaint(packColor(red / members, green / members, blue / members)) }
+}
+
+const toHex = (paint: number) => (paint === EMPTY ? undefined : `#${paint.toString(16).padStart(6, '0')}`)
 
 const joinRuns = (cells: readonly Run[]) =>
   cells.reduce<Run[]>((runs, cell) => {
@@ -185,23 +252,32 @@ const joinRuns = (cells: readonly Run[]) =>
     return runs
   }, [])
 
-export const renderParts = (parts: readonly Part[], place: (part: Part) => Matrix, glyphs: readonly Glyph[], { columns, rows }: Size): Run[][] => {
+export const sampleParts = (parts: readonly Part[], place: (part: Part) => Matrix, { columns, rows, rowsPerUnit, floorRows }: View): Int32Array => {
   const fine = rows >= LARGE_ROWS ? QUICK : SMOOTH
   const canvas = createCanvas(columns * 2 * fine.x, rows * 2 * fine.y)
-  for (const part of parts) drawPart(canvas, part, place(part))
+  const pixelsPerRow = 2 * fine.y
+  const lens = { width: canvas.width, height: canvas.height, scale: rowsPerUnit * pixelsPerRow, floor: floorRows * pixelsPerRow }
+  parts.forEach((part, owner) => drawPart(canvas, part, owner, placeVertices(part, place(part), lens)))
 
-  const samples = shrink(canvas, fine)
-  const sampleAt = (x: number, y: number) => samples[y * columns * 2 + x]
+  return shrink(canvas, parts, fine)
+}
+
+export const renderParts = (parts: readonly Part[], place: (part: Part) => Matrix, glyphs: readonly Glyph[], { columns, rows }: Size): Run[][] => {
+  const rowsPerUnit = rows / VIEW_HEIGHT
+  const samples = sampleParts(parts, place, { columns, rows, rowsPerUnit, floorRows: VIEW_FLOOR * rowsPerUnit })
+  const sampleAt = (x: number, y: number) => samples[y * columns * 2 + x]!
 
   return Array.from({ length: rows }, (_, row) =>
     joinRuns(
       Array.from({ length: columns }, (_, column) => {
         const glyph = glyphs.find(({ x, y }) => Math.round(x * (columns - 1)) === column && Math.round(y * (rows - 1)) === row)
-        const [x, y] = [column * 2, row * 2]
+        if (glyph) return { text: glyph.text, color: glyph.color }
 
-        return glyph
-          ? { text: glyph.text, color: glyph.color }
-          : toCell([sampleAt(x, y), sampleAt(x + 1, y), sampleAt(x, y + 1), sampleAt(x + 1, y + 1)])
+        const x = column * 2
+        const y = row * 2
+        const { text, ink, paper } = toCell(sampleAt(x, y), sampleAt(x + 1, y), sampleAt(x, y + 1), sampleAt(x + 1, y + 1))
+
+        return { text, color: toHex(ink), backgroundColor: toHex(paper) }
       }),
     ),
   )

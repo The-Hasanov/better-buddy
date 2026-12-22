@@ -29,19 +29,27 @@ An egg appears beside your prompt. Continue your work. After some minutes the eg
 - **It has friends.** Your buddies visit each other, talk, and become best friends. Write the name of any buddy, and it comes and answers.
 - **It cares.** It greets you in the morning, stays with you at night, and tells you to rest after a long session.
 - **It has an element.** Water, fire, grass, light, chaos, electric, ice or rock. The egg shows it, and the element shapes the body, the mood and the voice.
-- **It stays with you.** All your buddies are safe. Look at them on the full screen, and select the one that sits beside your prompt.
+- **It plays.** All your buddies live on a playground with a slide, a swing and a ball. They play, dance, run after each other and sleep. Throw the ball, and they run to catch it and throw it back. Select there the one that sits beside your prompt.
+- **It is yours.** Change its size, or export its 3D model for a 3D app or a 3D printer.
 - **It is unique.** 16 creatures, 8 elements, 16 traits, 5 stats, 4 rarities, and a new 3D model for each hatch. Stats change how it acts: a curious buddy looks around more, and a cheeky one teases you.
 
 There is only one command: `/better-buddy`.
 
 - If you have no buddy, you get your first egg.
 - If an egg is ready, it opens on the full screen.
-- If you have buddies, you see all of them on the full screen:
+- If you have buddies, you see all of them on the playground:
 
 | Key | Result |
 |---|---|
-| `←` `→` | Select a buddy, or the egg at the end of the row |
+| `←` `→` or a click | Select a buddy, or the egg in the nest |
+| A click on the selected buddy | Pet it |
+| A click on the grass | Throw the ball there. All buddies that are awake run for it |
+| A click on an apple in the tree | The apple falls, and the nearest buddy eats it. A new apple grows after less than a minute |
+| `b` | Throw the ball to the selected buddy |
 | `Enter` | Take this buddy with you, or get the new egg. Your other buddies stay |
+| `s` | Change its size: tiny, small, medium or large. The size is also for the place beside your prompt |
+| `e` | Export its 3D model to `~/Downloads`: `.glb` with colors for 3D apps, `.stl` (60 mm) for a 3D printer. The `.stl` is a simple model with small holes, so repair it in your slicer before you print |
+| `v` | Send it to the void. This deletes the buddy, its memories and its friendships, and you cannot undo it. The plugin asks you first |
 | `Esc` | Go back to work |
 
 ## Requirements

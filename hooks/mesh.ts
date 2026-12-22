@@ -73,7 +73,7 @@ export const isPackedModel = (value: unknown): value is PackedModel => {
 const RINGS = 14
 const SIDES = 18
 
-const blob = (name: string, color: string, center: Vector, radii: Vector, taper = 0): PackedPart => {
+export const blob = (name: string, color: string, center: Vector, radii: Vector, taper = 0): PackedPart => {
   const vertices: number[] = []
   const triangles: number[] = []
 
@@ -108,7 +108,7 @@ const SIDE_WIDTH = 0.11
 
 const blobShell = (name: string, shell: string) => blob(name, shell, EGG_CENTER, EGG_RADII, EGG_TAPER)
 
-const packPart = (name: string, color: string, points: readonly Vector[], triangles: readonly number[]): PackedPart => ({
+export const packPart = (name: string, color: string, points: readonly Vector[], triangles: readonly number[]): PackedPart => ({
   name, color, pivot: [0, 0, 0], vertices: packNumbers(points.flat().map(value => Math.round(value * 1000))), triangles: packNumbers(triangles),
 })
 

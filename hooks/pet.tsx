@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { Cue, Element, PackedModel, Stats } from '../types'
-import { ACT_TICKS, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct } from './behavior'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct } from './behavior'
 import type { Life, Situation } from './behavior'
 import { hatchScene } from './hatching'
 import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
@@ -9,7 +9,7 @@ import type { Part } from './mesh'
 import { renderParts } from './render'
 import type { Size } from './render'
 
-export type Tap = 'pet' | 'pick' | 'none'
+export type Tap = 'pet' | 'none'
 
 export type PetProps = {
   buddyId: string
@@ -22,24 +22,20 @@ export type PetProps = {
   isTalking: boolean
   isEggReady: boolean
   isCracking: boolean
-  hasKeys: boolean
   isPaused: boolean
-  ticksPerFrame: number
   friendSide: 'left' | 'right' | null
   tap: Tap
   stats: Stats
   size: Size
 }
 
-type Body = { lastFrameAt: number; skippedTicks: number; hasCracked: boolean; props: PetProps; life: Life; situation: Situation; cueId: number | null; clicks: readonly number[] }
+type Body = { lastFrameAt: number; hasCracked: boolean; props: PetProps; life: Life; situation: Situation; cueId: number | null; clicks: readonly number[] }
 type Frame = { body: Body }
 
 const TICKLE_CLICKS = 4
 const MODEL_REQUEST_TICKS = 10
 const MOST_LATE_TICKS = 4
 const TICKLE_TICKS = 25
-const CALM_WOBBLE_TICKS = 45
-const EAGER_WOBBLE_TICKS = 15
 
 const unpacked = new Map<string, Part[]>()
 
@@ -74,20 +70,10 @@ const FRIEND_AT = { left: { x: -0.05, y: 0.35 }, right: { x: 1.05, y: 0.35 } } a
 const watchFriend = (situation: Situation, { friendSide }: PetProps): Situation =>
   friendSide && !situation.pointer ? { ...situation, pointer: FRIEND_AT[friendSide] } : situation
 
-const eggLife = (life: Life, isReady: boolean): Life => {
-  const tick = life.tick + 1
-  const wobbleTick = tick % (isReady ? EAGER_WOBBLE_TICKS : CALM_WOBBLE_TICKS)
-  const isWobbling = wobbleTick < 12
-
-  return { ...newborn(), tick, act: isWobbling ? 'wobble' : null, actTick: isWobbling ? wobbleTick : 0, gazeX: 0.4 }
-}
-
-const STEPS: Readonly<Record<string, number>> = { left: -1, right: 1 }
-
 const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
   const { Box, Text } = surface.elements
   const { cue, isCracking, size } = props
-  const body: Body = surface.state?.body ?? { lastFrameAt: Date.now(), skippedTicks: 0, hasCracked: false, props, life: newborn(), situation: situationOf(props, null), cueId: null, clicks: [] }
+  const body: Body = surface.state?.body ?? { lastFrameAt: Date.now(), hasCracked: false, props, life: newborn(), situation: situationOf(props, null), cueId: null, clicks: [] }
 
   body.situation = situationOf(props, body.situation.pointer)
   body.props = props
@@ -106,18 +92,14 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
 
   if (surface.state === undefined) {
     surface.every(FRAME_MS, () => {
-      body.skippedTicks += 1
-      if (body.skippedTicks < body.props.ticksPerFrame) return
-
-      body.skippedTicks = 0
       const lateTicks = Math.round((Date.now() - body.lastFrameAt) / FRAME_MS)
-      const ticks = Math.max(1, Math.min(MOST_LATE_TICKS * body.props.ticksPerFrame, lateTicks))
+      const ticks = Math.max(1, Math.min(MOST_LATE_TICKS, lateTicks))
       body.lastFrameAt = Date.now()
       if (body.props.isPaused) return
 
       if (!bodyPartsOf(body.props)) {
         body.life = { ...body.life, tick: body.life.tick + 1 }
-        if (body.props.ticksPerFrame > 1 || body.life.tick % MODEL_REQUEST_TICKS === 1) surface.post({ propsWithoutModel: body.props })
+        if (body.life.tick % MODEL_REQUEST_TICKS === 1) surface.post({ propsWithoutModel: body.props })
         return
       }
 
@@ -141,7 +123,6 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
       const { tap, buddyId } = body.props
       if (event.type !== 'down' || body.life.act === 'crack') return
 
-      if (tap === 'pick') surface.post({ pickedId: buddyId })
       if (tap === 'pet') {
         body.clicks = [...body.clicks.filter(tick => body.life.tick - tick < TICKLE_TICKS), body.life.tick]
         const isTickle = body.clicks.length >= TICKLE_CLICKS
@@ -150,13 +131,6 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
         surface.setState({ body })
       }
     })
-    if (props.hasKeys) {
-      surface.onKey(({ key }) => {
-        const step = STEPS[key]
-        if (step) surface.post({ step })
-        if (key === 'return') surface.post({ isChosen: true })
-      })
-    }
     surface.setState({ body })
   }
 
