@@ -47,7 +47,11 @@ export const SPECIES = [
   ['angel sprite', 'a tiny angel with a halo, curly hair and soft, feathered wings'],
 ] as const
 
-const NAMES = ['Mochi', 'Pip', 'Biscuit', 'Nori', 'Pudding', 'Tofu', 'Waffle', 'Juniper', 'Bean', 'Miso', 'Clover', 'Pixel', 'Noodle', 'Olive', 'Sprout', 'Kiwi', 'Maple', 'Dumpling', 'Ziggy', 'Pebble']
+const NAMES = ['Mochi', 'Pip', 'Biscuit', 'Nori', 'Pudding', 'Tofu', 'Waffle', 'Juniper', 'Bean', 'Miso', 'Clover', 'Pixel', 'Noodle', 'Olive', 'Sprout', 'Kiwi', 'Maple', 'Dumpling', 'Ziggy', 'Pebble',
+  'Suki', 'Bao', 'Cocoa', 'Peanut', 'Pickle', 'Muffin', 'Ginger', 'Truffle', 'Toffee', 'Basil', 'Cookie', 'Figaro', 'Hazel', 'Kumo', 'Luna', 'Momo', 'Nugget', 'Oreo', 'Poppy', 'Quill',
+  'Rumble', 'Sesame', 'Taro', 'Udon', 'Velvet', 'Wasabi', 'Yuzu', 'Zuzu', 'Acorn', 'Bubbles', 'Comet', 'Doodle', 'Echo', 'Fidget', 'Gizmo', 'Hopper', 'Inky', 'Jelly', 'Koko', 'Lychee']
+const SHORTEST_NAME = 2
+const LONGEST_NAME = 16
 const TRAITS = ['playful', 'shy', 'proud', 'dreamy', 'nosy', 'brave', 'sleepy', 'dramatic', 'gentle', 'stubborn', 'cheerful', 'clever', 'clumsy', 'loyal', 'sarcastic', 'poetic']
 const QUIRKS = ['counts semicolons before a nap', 'thinks each commit is a snack', 'gives a name to every bug', 'takes credit for green tests', 'whispers to the cursor', 'collects shiny variable names', 'hides when the logs are red', 'hums while Claude works', 'believes that the terminal is a window to the sea', 'keeps a secret list of good function names']
 const LOVES = ['green tests', 'small diffs', 'warm laptops', 'clean stack traces', 'late-night commits', 'good names', 'deleted code', 'head scratches', 'long walks through logs', 'fresh branches']
@@ -70,6 +74,26 @@ const pickTwo = (items: readonly string[], random: Random): [string, string] => 
 }
 
 const rollStat = (bonus: number, random: Random) => Math.min(100, Math.round(10 + random() * 80 + bonus))
+
+export const isNameTaken = (name: string, takenNames: readonly string[]) => takenNames.some(taken => taken.toLowerCase() === name.toLowerCase())
+
+export const pickFreeName = (wanted: string, takenNames: readonly string[], random: Random) => {
+  if (!isNameTaken(wanted, takenNames)) return wanted
+
+  const freeNames = NAMES.filter(name => !isNameTaken(name, takenNames))
+  if (freeNames.length > 0) return pick(freeNames, random)
+
+  let number = 2
+  while (isNameTaken(`${wanted} ${number}`, takenNames)) number += 1
+
+  return `${wanted} ${number}`
+}
+
+export const cleanName = (text: string) => {
+  const name = text.replace(/[^\p{L}\p{M}\p{N}' -]/gu, '').replace(/\s+/g, ' ').trim().slice(0, LONGEST_NAME).trim()
+
+  return name.length >= SHORTEST_NAME && /[\p{L}\p{N}]{2}/u.test(name) ? name : null
+}
 
 export const rollIdentity = (random: Random, now: number): Identity => {
   const [species, look] = pick(SPECIES, random)

@@ -50,7 +50,11 @@ async function removeBuddy($: EngineInterface, place: string) {
   for (const path of [`${folder}/${place}identity.json`, `${folder}/${place}model.json`]) if (await isFile($, path)) await $.fs.remove(path)
 }
 
-const friendPlace = ({ name, id }: Identity) => `${FRIENDS}/${name.toLowerCase()}-${id}/`
+const fileNameOf = ({ name, id }: Identity) => `${name.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')}-${id}`
+
+async function friendPlace($: EngineInterface, identity: Identity) {
+  return (await placesOfFriend($, identity.id))[0] ?? `${FRIENDS}/${fileNameOf(identity)}/`
+}
 
 export async function readCurrentBuddy($: EngineInterface) {
   return readBuddy($, BESIDE_PROMPT)
@@ -70,7 +74,7 @@ export async function writeEgg($: EngineInterface, identity: Identity) {
 
 export async function seatBuddy($: EngineInterface, buddy: Buddy) {
   const previous = await readCurrentBuddy($)
-  if (previous) await writeBuddy($, friendPlace(previous.identity), previous)
+  if (previous) await writeBuddy($, await friendPlace($, previous.identity), previous)
 
   await writeBuddy($, BESIDE_PROMPT, buddy)
 }
@@ -122,7 +126,7 @@ export async function banishBuddy($: EngineInterface, id: string): Promise<Buddy
 }
 
 export async function exportBuddy($: EngineInterface, { identity, model }: Buddy) {
-  const file = `Downloads/${identity.name.toLowerCase()}-${identity.id}`
+  const file = `Downloads/${fileNameOf(identity)}`
   const path = `${await homeOf($)}/${file}`
   await $.fs.write(`${path}.glb`, { base64: toBase64(buildGlb(identity.name, model)) })
   await $.fs.write(`${path}.stl`, { base64: toBase64(buildStl(model)) })

@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import type { Identity, Rarity } from '../types'
-import { liveOneTick, newborn, startAct } from '../hooks/behavior'
+import { liveOneTick, newborn, startAct, ticksPerDrawing } from '../hooks/behavior'
 import { hatchScene } from '../hooks/hatching'
 import { buildCrackingEgg, unpackModel } from '../hooks/mesh'
 import { shineOf, sparksAround } from '../hooks/rarity'
@@ -15,7 +15,7 @@ import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
-import { rollIdentity, SPECIES } from '../hooks/roll'
+import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { cleanLine } from '../hooks/voice'
 import { DUMPLING } from './dumpling'
@@ -30,7 +30,7 @@ const CELL = {
 const PANE = {
   plugin: 'better-buddy',
   component: 'Pane',
-  requestId: 'buddy',
+  requestId: 'better-buddy',
   surface: 'terminal',
   props: { title: 'Better Buddy', isFocused: true, bodyColumns: 160, placement: 'full', scroll: { offset: 0, bodyRows: 48, contentRows: 48 }, view: {} },
 } as unknown as typeof CELL
@@ -250,7 +250,7 @@ const wordsOnPlayground = async (pane: Mounted) => {
 
 const nameIn = (file: string | undefined) => (JSON.parse(file ?? '{}') as Identity).name
 
-test('a new egg waits beside the prompt, and the crack and the reveal use the full screen', async ($, on) => {
+test('a new egg waits beside the prompt, and the full screen shows a hatchling with a name that no other buddy has', async ($, on) => {
   const { clock, submitted, spawned, toasts, opened, files } = setUp(on, hatched())
   await $.session.start(begin)
   await settle(clock)
@@ -284,21 +284,22 @@ test('a new egg waits beside the prompt, and the crack and the reveal use the fu
   expect(await cell.find({ type: 'Text', text: /Mochi| egg/ })).toBeUndefined()
   expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
 
-  const hatchling = nameIn(files['egg/identity.json'])
+  files['egg/identity.json'] = JSON.stringify({ ...JSON.parse(files['egg/identity.json']!), name: 'mochi' })
   const band = await $.ui.mount(BAND)
   expect((await band.findAll({ type: 'Text' })).length > 20).toBe(true)
   await band.press({ key: 'open-egg' })
   await settle(clock)
   expect(opened.map(({ placement }) => placement)).toEqual(['full'])
   const pane = await $.ui.mount(PANE)
-  expect(await pane.find({ type: 'Text', text: new RegExp(hatchling) })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: / the / })).toBeUndefined()
 
   await pane.advance(200)
   await settle(clock)
   await pane.advance(4_500)
   await settle(clock)
+  const hatchling = nameIn(files['identity.json'])
+  expect(hatchling.toLowerCase()).not.toBe('mochi')
   expect(await pane.find({ type: 'Text', text: new RegExp(`${hatchling} the`) })).toBeDefined()
-  expect(nameIn(files['identity.json'])).toBe(hatchling)
   expect('egg/identity.json' in files).toBe(false)
   expect(Object.keys(files).filter(name => name.startsWith('friends/mochi-')).length).toBe(2)
 
@@ -779,6 +780,71 @@ test('it sleeps when nothing happens, and activity wakes it', () => {
   expect(life.isAsleep).toBe(true)
 
   expect(liveOneTick(life, { ...CALM, isTyping: true }).isAsleep).toBe(false)
+})
+
+test('a second pet beside the prompt keeps its place, and the buddy goes to the right of it', async ($, on) => {
+  setUp(on, hatched())
+  const orders: (readonly string[])[] = []
+  on('ui.render', { component: 'BesidePromptList' }, (_, e) => {
+    orders.push(e.props.plugins)
+    return { type: 'engine', ref: 0 } as never
+  })
+  for (const plugins of [['better-buddy', 'buddy'], ['buddy', 'better-buddy'], ['buddy'], ['better-buddy']]) {
+    await $.ui.render({ component: 'BesidePromptList', surface: 'terminal', props: { plugins } } as never)
+  }
+  expect(orders).toEqual([['buddy', 'better-buddy'], ['buddy', 'better-buddy'], ['buddy'], ['better-buddy']])
+})
+
+test('a calm buddy draws less often than an active one', () => {
+  expect(ticksPerDrawing(startAct(newborn(), 'dance'), CALM)).toBe(1)
+  expect(ticksPerDrawing(newborn(), { ...CALM, pointer: { x: 0.5, y: 0.5 } })).toBe(1)
+  expect(ticksPerDrawing(newborn(), CALM)).toBe(2)
+  expect(ticksPerDrawing({ ...newborn(), isAsleep: true }, CALM)).toBe(4)
+})
+
+test('names stay different, also with more buddies than names', () => {
+  const taken: string[] = []
+  for (let hatch = 0; hatch < 200; hatch += 1) taken.push(pickFreeName('Mochi', taken, Math.random))
+  expect(new Set(taken.map(name => name.toLowerCase())).size).toBe(200)
+})
+
+test('a name is safe for files, for prompts and for the screen', () => {
+  expect(cleanName('  Sir   Pip  ')).toBe('Sir Pip')
+  expect(cleanName('../../Gülü*.json')).toBe('Gülüjson')
+  expect(cleanName('a name that is much too long')?.length).toBe(16)
+  for (const empty of ['', '   ', 'x', '***', "-'-"]) expect(cleanName(empty)).toBeNull()
+})
+
+test('a buddy keeps its new name in one place, and two buddies cannot have one name', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  await pane.key({ key: 'r', in: 'pad' })
+  await settle(clock)
+
+  await pane.input({ key: 'name', text: 'mochi' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /You have a buddy with the name mochi/ })).toBeDefined()
+  expect(nameIn(files['friends/pip-pip-1/identity.json'])).toBe('Pip')
+
+  await pane.input({ key: 'name', text: 'Sir Pip' })
+  await settle(clock)
+  expect(nameIn(files['friends/pip-pip-1/identity.json'])).toBe('Sir Pip')
+  expect(await wordsOnPlayground(pane)).toContain('Sir Pip')
+  expect(await pane.find({ key: 'name' })).toBeUndefined()
+
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  await pane.key({ key: 'left', in: 'pad' })
+  await settle(clock)
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  expect(nameIn(files['identity.json'])).toBe('Mochi')
+  expect(Object.keys(files).filter(name => name.includes('pip-1/identity.json'))).toEqual(['friends/pip-pip-1/identity.json'])
+  await pane.unmount()
 })
 
 test('a line from the model is short and clean', () => {

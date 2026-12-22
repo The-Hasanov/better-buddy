@@ -26,7 +26,7 @@ export type Act = 'wave' | 'joy' | 'startle' | 'listen' | 'cuddle' | 'giggle' | 
 export type Cue = { id: number; act: Act }
 export type Visit = { guest: Identity; line: { speaker: 'guest' | 'host'; text: string } | null }
 export type Scene = 'crack' | 'reveal' | 'playground'
-export type Stage = { scene: Scene; buddyId: string; isVoidAsked?: boolean; leaving?: { id: string; words: string }; news?: string }
+export type Stage = { scene: Scene; buddyId: string; isVoidAsked?: boolean; isNaming?: boolean; leaving?: { id: string; words: string }; news?: string }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -41,6 +41,7 @@ declare module 'claude-code' {
       buddies: Identity[]
       visit: Visit | null
       eggTick: number
+      hasNeighbor: boolean
     }
   }
 }

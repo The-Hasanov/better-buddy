@@ -31,7 +31,7 @@ let egg = newborn()
 let cueId: number | null = null
 let clicks: readonly number[] = []
 
-const eggPartsOf = (element: Element | null) => {
+export const eggPartsOf = (element: Element | null) => {
   const parts = eggs.get(element) ?? unpackModel(buildEgg(element))
   eggs.set(element, parts)
 

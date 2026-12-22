@@ -1,67 +1,62 @@
 # Better Buddy
 
-A living 3D pet that sits beside your Claude Code prompt. Each hatch gives you a random creature with a random personality, its own stats and its own voice. Claude designs its body with [Claude 3D Builds](https://claude.com/blog/claude-3d-builds).
+A living 3D pet beside your Claude Code prompt.
 
-![A fire egg, an ice egg and a chaos egg crack open. An otter and two axolotls come out, wave, dance and sleep](docs/buddy.gif)
+![A legendary kappa comes out of a water egg. Then five buddies play on the playground with a ball, a slide, a swing and an apple](docs/buddy.gif)
 
 ## Install
-
-At the prompt of a Claude Code terminal session:
 
 ```
 /plugin install better-buddy --marketplace The-Hasanov/better-buddy
 ```
 
-Then hatch your buddy:
+Then run `/better-buddy` to get your first egg. It takes some minutes, and later eggs take less than one minute. Click the egg when it is ready.
 
-```
-/better-buddy
-```
+## Your buddy
 
-An egg appears beside your prompt. Continue your work. The first egg needs some minutes, and later eggs need less than one minute. When the egg is ready, click it, and it cracks on the full screen. This uses your plan limits.
+- **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality.
+- **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
+- **It talks.** Write its name in a prompt, and it answers.
+- **It has friends.** Your buddies visit each other and play together.
 
-## What it does
+Click your buddy to pet it. Click it four times quickly to tickle it.
 
-- **It looks around.** It watches the message box while you type, and the chat while Claude works. It does not spin.
-- **It feels things.** It jumps when a turn ends well, flinches at errors, dances, stretches, and sleeps when nothing happens.
-- **It likes you.** Move the pointer over it and it follows. Click it to pet it. Click it four times quickly to tickle it. It counts, and you become friends.
-- **It talks.** Say its name in a prompt and it answers in its own speech bubble. It remembers your last talks and comments on the work from time to time.
-- **It has friends.** Your buddies visit each other, talk, and become best friends. Write the name of any buddy, and it comes and answers.
-- **It cares.** It greets you in the morning, stays with you at night, and tells you to rest after a long session.
-- **It has an element.** Water, fire, grass, light, chaos, electric, ice or rock. The egg shows it, and the element shapes the body, the mood and the voice.
-- **It plays.** All your buddies live on a playground with a slide, a swing and a ball. They play, dance, run after each other and sleep. Throw the ball, and they run to catch it and throw it back. Select there the one that sits beside your prompt.
-- **It is yours.** Change its size, or export its 3D model for a 3D app or a 3D printer.
-- **It can be rare.** Most buddies are common or uncommon. A rare buddy glows on the playground, and a legendary one has a golden glow and sparks. Their eggs shine when they open.
-- **It is unique.** 43 creatures, 8 elements, 16 traits, 5 stats and 4 rarities. Each creature has its own 3D template, and the element gives it colors and a small mark. Small differences in size, tail and colors make each hatch new. Stats change how it acts: a curious buddy looks around more, and a cheeky one teases you.
+## The playground
 
-There is only one command: `/better-buddy`.
+Run `/better-buddy` again to see all your buddies.
 
-- If you have no buddy, you get your first egg.
-- If an egg is ready, it opens on the full screen.
-- If you have buddies, you see all of them on the playground:
-
-| Key | Result |
+| Input | Result |
 |---|---|
-| `←` `→` or a click | Select a buddy, or the egg in the nest |
-| A click on the selected buddy | Pet it |
-| A click on the grass | Throw the ball there. All buddies that are awake run for it |
-| A click on an apple in the tree | The apple falls, and the nearest buddy eats it. A new apple grows after less than a minute |
-| `b` | Throw the ball to the selected buddy |
-| `Enter` | Take this buddy with you, or get the new egg. Your other buddies stay |
-| `s` | Change its size: tiny, small, medium or large. The size is also for the place beside your prompt |
-| `e` | Export its 3D model to `~/Downloads`: `.glb` with colors for 3D apps, `.stl` (60 mm) for a 3D printer. The `.stl` is a simple model with small holes, so repair it in your slicer before you print |
-| `v` | Send it to the void. It waves, says goodbye, becomes ash and flies away. This deletes the buddy, its memories and its friendships, and you cannot undo it. The plugin asks you first |
+| `←` `→` or click | Select a buddy or the egg |
+| `Enter` | Take the buddy with you, or get a new egg |
+| Click the grass, or `b` | Throw the ball |
+| Click an apple | A buddy eats it |
+| `r` | Change the name. Two buddies cannot have the same name |
+| `s` | Change the size |
+| `e` | Export the 3D model to `~/Downloads` (`.glb` and `.stl`) |
+| `v` | Send the buddy to the void. This deletes it permanently |
 | `Esc` | Go back to work |
+
+The `.stl` file has small holes. Repair it in your slicer before you print.
 
 ## Requirements
 
-- Claude Code 2.1.355 or later in the terminal, in fullscreen mode (`/tui fullscreen`). Earlier versions are not tested. The desktop app is not tested.
-- A plan with Claude 3D Builds (Pro, Max or Ultra), and the artifact tools in the session. Node.js 22 or later.
-- The first egg copies the 3D Builds tool to your computer (19 MB). It uses a temporary private artifact, and Claude Code asks you before it deletes it. Later eggs do not ask.
+- Claude Code 2.1.355 or later, in a terminal, in fullscreen mode (`/tui fullscreen`). The desktop app is not tested.
+- A plan with [Claude 3D Builds](https://claude.com/blog/claude-3d-builds) (Pro, Max or Ultra). Eggs and talks use your plan limits.
+- Node.js 22 or later.
+
+The official `/buddy` pet can sit beside yours. If the terminal has room for only one, you see the official pet. To turn it off, run `/buddy` and select "no buddy".
+
+The first egg copies the 3D Builds tool (19 MB) to your computer through a temporary private artifact. Claude Code asks you before it deletes the artifact.
 
 ## Privacy
 
-With **Own voice** on, the plugin sends short parts of your last prompt and of Claude's reply (400 characters each) to a small Claude model on your own account. It masks the credentials that it finds first. When two buddies meet, the same small model writes their talk. This counts toward your usage. Each buddy keeps its last 12 lines with you on your computer, and sends them again when it answers you. Turn **Own voice** off in the plugin's settings, and your buddy uses fixed lines and sends nothing.
+A small Claude model on your own account writes what your buddies say to you and to each other. The model gets:
+
+- short parts of your last prompt and of Claude's reply (400 characters each). The plugin first masks the credentials that it finds
+- the last 12 lines between you and your buddy, which stay on your computer
+
+To send nothing, turn off **Own voice** in the plugin settings. Your buddy then uses fixed lines.
 
 ## License
 

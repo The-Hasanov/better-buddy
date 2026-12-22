@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { Cue, Element, PackedModel, Rarity, Stats } from '../types'
-import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct } from './behavior'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, ticksPerDrawing } from './behavior'
 import type { Life, Situation } from './behavior'
 import { hatchScene } from './hatching'
 import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
@@ -30,7 +30,7 @@ export type PetProps = {
   size: Size
 }
 
-type Body = { lastFrameAt: number; hasCracked: boolean; props: PetProps; life: Life; situation: Situation; cueId: number | null; clicks: readonly number[] }
+type Body = { lastFrameAt: number; undrawnTicks: number; hasCracked: boolean; props: PetProps; life: Life; situation: Situation; cueId: number | null; clicks: readonly number[] }
 type Frame = { body: Body }
 
 const TICKLE_CLICKS = 4
@@ -74,7 +74,7 @@ const watchFriend = (situation: Situation, { friendSide }: PetProps): Situation 
 const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
   const { Box, Text } = surface.elements
   const { cue, isCracking, size } = props
-  const body: Body = surface.state?.body ?? { lastFrameAt: Date.now(), hasCracked: false, props, life: newborn(), situation: situationOf(props, null), cueId: null, clicks: [] }
+  const body: Body = surface.state?.body ?? { lastFrameAt: Date.now(), undrawnTicks: 0, hasCracked: false, props, life: newborn(), situation: situationOf(props, null), cueId: null, clicks: [] }
 
   body.situation = situationOf(props, body.situation.pointer)
   body.props = props
@@ -112,6 +112,10 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
         if (body.life.act === 'crack' && body.life.actTick === REVEAL_TICK) surface.post({ isRevealed: true })
         if (body.life.act === 'crack' && body.life.actTick === ACT_TICKS.crack - 1) surface.post({ isSceneOver: true })
       }
+      body.undrawnTicks += ticks
+      if (body.undrawnTicks < ticksPerDrawing(body.life, body.situation)) return
+
+      body.undrawnTicks = 0
       surface.setState({ body })
     })
     surface.onPointer(event => {

@@ -6,23 +6,23 @@ import { banishBuddy, exportBuddy, readAllBuddies, readCurrentBuddy, readEggIden
 import type { Buddy } from './home'
 import type { PadMessage } from './pad'
 import type { PetProps } from './pet'
-import { clickPlayground, paintPlayground, playOnce, throwToSelected } from './playground'
+import { clickPlayground, eggPartsOf, paintPlayground, playOnce, throwToSelected } from './playground'
 import type { Playground } from './playground'
 import type { PlayNews } from './play'
 import { FRAME_MS, newborn, placeParts, startAct } from './behavior'
-import { buildEgg, unpackModel } from './mesh'
 import { RARITY_COLORS, shineOf, sparksAround } from './rarity'
 import { renderParts } from './render'
 import type { Size } from './render'
-import { rollIdentity } from './roll'
+import { cleanName, isNameTaken, pickFreeName, rollIdentity } from './roll'
 import { countVisits, findBestFriend, forgetBuddy, growFriendship, inventTalk, readMemories, remember } from './social'
 import { cleanLine, describeBriefly, describeCard, describeSelf, drawCard, pickLine, titleOf } from './voice'
 import type { Bond, Occasion } from './voice'
 
 const COMMAND = 'better-buddy'
-const PANE = 'buddy'
+const PANE = 'better-buddy'
 const PAD = 'pad'
 const PARK = 'park'
+const NAME_FIELD = 'name'
 const EGG_ID = 'egg'
 const HATCHER = 'better-buddy:hatcher'
 const OPEN_EGG = 'Open the egg'
@@ -31,9 +31,11 @@ const SIZE_ROWS: Record<BuddySize, number> = { tiny: 6, small: 8, medium: 10, la
 const SIZES = Object.keys(SIZE_ROWS) as BuddySize[]
 const READY_EGG_ROWS = 9
 const EGG_FRAME_MS = 300
+const REST_PER_WORK = 0.5
 const EGG_WOBBLE_FRAMES = 6
 const GUEST_ROWS = 8
 const GUEST_GAP = 1
+const ROWS_WITH_NEIGHBOR = 8
 const VISIT_PAUSE_MS = 900_000
 const ARRIVAL_MS = 1_200
 const TALK_MS = 6_000
@@ -74,6 +76,7 @@ const eggReadyAtom = atom({ plugin: 'better-buddy', key: 'isEggReady' } as const
 const stageAtom = atom({ plugin: 'better-buddy', key: 'stage' } as const, null as Stage | null)
 const visitAtom = atom({ plugin: 'better-buddy', key: 'visit' } as const, null as Visit | null)
 const eggTickAtom = atom({ plugin: 'better-buddy', key: 'eggTick' } as const, 0)
+const neighborAtom = atom({ plugin: 'better-buddy', key: 'hasNeighbor' } as const, false)
 const buddiesAtom = atom({ plugin: 'better-buddy', key: 'buddies' } as const, [] as Identity[])
 
 let hasVoice = true
@@ -87,6 +90,8 @@ let nextVisitAt = 0
 let nextRestAt = 0
 let playTimer: Timer | undefined
 let playground: Playground | null = null
+let isDrawing = false
+let nextFrameAt = 0
 let viewer = EVERYBODY_HERE
 const models = new Map<string, PackedModel>()
 
@@ -191,7 +196,7 @@ const sayInVisit = async ($: EngineInterface, guest: Identity, speaker: 'guest' 
 }
 
 const canVisit = async ($: EngineInterface) =>
-  (await read($, visitAtom)) === null && (await read($, stageAtom)) === null && (await read($, eggAtom)) === null
+  (await read($, visitAtom)) === null && (await read($, stageAtom)) === null && (await read($, eggAtom)) === null && !(await read($, neighborAtom))
 
 const inviteGuest = async ($: EngineInterface, guest: Identity) => {
   await update($, speechAtom, () => null)
@@ -404,14 +409,28 @@ const tellForMoment = async ($: EngineInterface, news: string) => {
 }
 
 const playNextFrame = async ($: EngineInterface) => {
-  if (!playground || viewer.isAway) return
+  if (!playground || viewer.isAway || isDrawing) return
 
-  for (const news of playOnce(playground, viewer.isMotionReduced)) void tellPlayNews($, news)
-  await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(playground), ...playground.area })
+  isDrawing = true
+  await drawFrameAfterRest($, playground).finally(() => {
+    isDrawing = false
+  })
+}
+
+const drawFrameAfterRest = async ($: EngineInterface, park: Playground) => {
+  const startedAt = await $.clock.now()
+  if (startedAt < nextFrameAt) return
+
+  for (const news of playOnce(park, viewer.isMotionReduced)) void tellPlayNews($, news)
+  await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(park), ...park.area })
+  const finishedAt = await $.clock.now()
+  nextFrameAt = finishedAt + (finishedAt - startedAt) * REST_PER_WORK
 }
 
 const startPlaying = ($: EngineInterface) => {
   viewer = EVERYBODY_HERE
+  isDrawing = false
+  nextFrameAt = 0
   playTimer?.cancel()
   playTimer = $.clock.every(FRAME_MS, () => {
     void playNextFrame($)
@@ -439,9 +458,11 @@ const openPlayground = async ($: EngineInterface, identity: Identity) => {
 }
 
 const welcomeHatchling = async ($: EngineInterface) => {
-  const hatchling = await readReadyEgg($)
-  if (!hatchling) return
+  const egg = await readReadyEgg($)
+  if (!egg) return
 
+  const takenNames = (await readAllBuddies($)).map(({ identity }) => identity.name)
+  const hatchling: Buddy = { ...egg, identity: { ...egg.identity, name: pickFreeName(egg.identity.name, takenNames, Math.random) } }
   await seatHatchling($, hatchling)
   await loadBuddies($)
   await showBesidePrompt($, hatchling)
@@ -523,7 +544,7 @@ const tellOnStage = async ($: EngineInterface, news: string) => {
 }
 
 const askAboutVoid = async ($: EngineInterface, isVoidAsked: boolean) => {
-  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, isVoidAsked })
+  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, isVoidAsked, isNaming: false })
   await $.ui.focus({ requestId: PANE, key: PAD })
 }
 
@@ -554,10 +575,41 @@ const changeSize = async ($: EngineInterface) => {
   const identity = await selectedBuddy($)
   if (!identity) return
 
-  const resized: Identity = { ...identity, size: SIZES[(SIZES.indexOf(sizeOf(identity)) + 1) % SIZES.length]! }
-  await update($, buddiesAtom, buddies => buddies.map(buddy => (buddy.id === resized.id ? resized : buddy)))
-  await update($, identityAtom, current => (current?.id === resized.id ? resized : current))
-  await saveIdentity($, resized)
+  await keepChange($, { ...identity, size: SIZES[(SIZES.indexOf(sizeOf(identity)) + 1) % SIZES.length]! })
+  await $.ui.focus({ requestId: PANE, key: PAD })
+}
+
+const keepChange = async ($: EngineInterface, changed: Identity) => {
+  await update($, buddiesAtom, buddies => buddies.map(buddy => (buddy.id === changed.id ? changed : buddy)))
+  await update($, identityAtom, current => (current?.id === changed.id ? changed : current))
+  await saveIdentity($, changed)
+}
+
+const askForName = async ($: EngineInterface) => {
+  if (!(await selectedBuddy($))) return
+
+  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, isNaming: true, news: 'Write a new name · Enter: save · Enter with no change: keep the name' })
+  await $.ui.focus({ requestId: PANE, key: NAME_FIELD })
+}
+
+const renameSelected = async ($: EngineInterface, text: string) => {
+  const identity = await selectedBuddy($)
+  if (!identity) return
+
+  const name = cleanName(text)
+  const otherNames = (await readAllBuddies($)).filter(buddy => buddy.identity.id !== identity.id).map(buddy => buddy.identity.name)
+  if (!name) {
+    await tellOnStage($, 'A name needs 2 letters or more.')
+    return
+  }
+  if (isNameTaken(name, otherNames)) {
+    await tellOnStage($, `You have a buddy with the name ${name}. Write a different name.`)
+    return
+  }
+
+  if (name !== identity.name) await keepChange($, { ...identity, name })
+  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, isNaming: false, news: undefined })
+  if (name !== identity.name) await tellForMoment($, `${identity.name} is now ${name}.`)
   await $.ui.focus({ requestId: PANE, key: PAD })
 }
 
@@ -594,6 +646,7 @@ const answerKey = async ($: EngineInterface, key: string) => {
   if (key === 'y' && isVoidAsked) await sendSelectedToVoid($)
   if (key === 'n' && isVoidAsked) await askAboutVoid($, false)
   if (key === 's' && !isVoidAsked) await changeSize($)
+  if (key === 'r' && !isVoidAsked) await askForName($)
   if (key === 'e' && !isVoidAsked) await exportSelected($)
   if (key === 'b' && !isVoidAsked && playground) throwToSelected(playground)
   if (key === 'v' && !isVoidAsked && (await selectedBuddy($))) await askAboutVoid($, true)
@@ -630,6 +683,12 @@ const checkTyping = async ($: EngineInterface) => {
   } else {
     await update($, typingAtom, () => false)
   }
+}
+
+const noticeNeighborAfterDrawing = ($: EngineInterface, hasNeighbor: boolean) => {
+  $.clock.after(0, () => {
+    void update($, neighborAtom, () => hasNeighbor)
+  })
 }
 
 const answerMention = async ($: EngineInterface, prompt: string) => {
@@ -709,7 +768,7 @@ const describeEgg = (egg: Identity | null, isReady: boolean) => {
 }
 
 const drawReadyEgg = ({ element, stats, rarity }: Identity, tick: number) => {
-  const parts = unpackModel(buildEgg(element ?? null))
+  const parts = eggPartsOf(element ?? null)
   const frame = tick % (EGG_WOBBLE_FRAMES * 2)
   const life = frame < EGG_WOBBLE_FRAMES ? { ...startAct(newborn(), 'wobble'), actTick: frame * 2 } : newborn()
   const place = placeParts(life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats })
@@ -810,6 +869,14 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  on('ui.render', { component: 'BesidePromptList' }, async ($, e, next) => {
+    const neighbors = e.props.plugins.filter(name => name !== COMMAND)
+    const isHere = neighbors.length < e.props.plugins.length
+    if ((await read($, neighborAtom)) !== neighbors.length > 0) noticeNeighborAfterDrawing($, neighbors.length > 0)
+
+    return next({ ...e, props: { ...e.props, plugins: isHere ? [...neighbors, COMMAND] : neighbors } })
+  })
+
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     const isReadyEggInPlace = await read($, eggReadyAtom)
     if (isReadyEggInPlace) return next(e)
@@ -818,11 +885,13 @@ export const register: Register = (on, options) => {
     const identity = waitingEgg ?? (await read($, identityAtom))
     if ((e.surface !== 'terminal' && e.surface !== 'desktop') || !identity) return next(e)
 
-    const size = pickSize(SIZE_ROWS[sizeOf(identity)], e.props.floatRows + ROWS_BESIDE_PROMPT, Math.min(e.props.floatColumns, e.props.maxColumns))
+    const hasNeighbor = await read($, neighborAtom)
+    const wantedRows = hasNeighbor ? Math.min(ROWS_WITH_NEIGHBOR, SIZE_ROWS[sizeOf(identity)]) : SIZE_ROWS[sizeOf(identity)]
+    const size = pickSize(wantedRows, e.props.floatRows + ROWS_BESIDE_PROMPT, Math.min(e.props.floatColumns, e.props.maxColumns))
     if (!size) return next(e)
 
     const { Box, Client, Text } = $.ui.resolve(e)
-    const invited = waitingEgg ? null : await read($, visitAtom)
+    const invited = waitingEgg || hasNeighbor ? null : await read($, visitAtom)
     const guestRows = invited ? Math.min(GUEST_ROWS, SIZE_ROWS[sizeOf(invited.guest)]) : GUEST_ROWS
     const guestSize: Size = { rows: guestRows, columns: Math.round(guestRows * COLUMNS_PER_ROW) }
     const hasRoom = size.columns + GUEST_GAP + guestSize.columns <= e.props.maxColumns
@@ -943,7 +1012,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
 
-    const { Box, Button, Client, Text } = $.ui.resolve(e)
+    const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
     const Raster = e.surface === 'terminal' ? $.ui.resolve(e).Raster : null
     const stage = await read($, stageAtom)
     if (!stage) return <Text dimColor>{`Run /${COMMAND} to see your buddies.`}</Text>
@@ -1065,10 +1134,15 @@ export const register: Register = (on, options) => {
             <Button key="void-yes" hotkey="y" plain label="Yes, goodbye" onPress={() => sendSelectedToVoid($)} />
             <Button key="void-no" hotkey="n" plain label="No, stay" onPress={() => askAboutVoid($, false)} />
           </Box>
+        ) : stage.isNaming && identity ? (
+          <Box flexDirection="row" height={1}>
+            <Input key={NAME_FIELD} label="New name" value={identity.name} submitLabel="save" onSubmit={text => renameSelected($, text)} />
+          </Box>
         ) : (
           <Box flexDirection="row" gap={2} height={1}>
             {identity && Raster && <Button key="ball" hotkey="b" plain label="Throw the ball" onPress={() => throwFromButton($)} />}
             {identity && <Button key="size" hotkey="s" plain label={`Size (${sizeOf(identity)})`} onPress={() => changeSize($)} />}
+            {identity && <Button key="rename" hotkey="r" plain label="Rename" onPress={() => askForName($)} />}
             {identity && <Button key="export" hotkey="e" plain label="Export in 3D" onPress={() => exportSelected($)} />}
             {identity && <Button key="void" hotkey="v" plain label="Send to the void" onPress={() => askAboutVoid($, true)} />}
           </Box>

@@ -80,16 +80,21 @@ const drawPart = ({ width, height, depths, lights, owners }: Canvas, { triangles
     const a = triangles[at]! * 4
     const b = triangles[at + 1]! * 4
     const c = triangles[at + 2]! * 4
-    const ax = placed[a]!, ay = placed[a + 1]!
-    const abX = placed[b]! - ax, abY = placed[b + 1]! - ay
-    const acX = placed[c]! - ax, acY = placed[c + 1]! - ay
+    const ay = placed[a + 1]!
+    const abY = placed[b + 1]! - ay, acY = placed[c + 1]! - ay
+    const top = Math.max(0, Math.ceil(ay - 0.5 + (abY < acY ? (abY < 0 ? abY : 0) : acY < 0 ? acY : 0)))
+    const bottom = Math.min(height - 1, Math.floor(ay - 0.5 + (abY > acY ? (abY > 0 ? abY : 0) : acY > 0 ? acY : 0)))
+    if (top > bottom) continue
+
+    const ax = placed[a]!
+    const abX = placed[b]! - ax, acX = placed[c]! - ax
+    const left = Math.max(0, Math.ceil(ax - 0.5 + (abX < acX ? (abX < 0 ? abX : 0) : acX < 0 ? acX : 0)))
+    const right = Math.min(width - 1, Math.floor(ax - 0.5 + (abX > acX ? (abX > 0 ? abX : 0) : acX > 0 ? acX : 0)))
+    if (left > right) continue
+
     const area = abX * acY - acX * abY
     if (area < 1e-9 && area > -1e-9) continue
 
-    const left = Math.max(0, Math.floor(ax + Math.min(0, abX, acX)))
-    const right = Math.min(width - 1, Math.ceil(ax + Math.max(0, abX, acX)))
-    const top = Math.max(0, Math.floor(ay + Math.min(0, abY, acY)))
-    const bottom = Math.min(height - 1, Math.ceil(ay + Math.max(0, abY, acY)))
     const depthA = placed[a + 2]!, depthAB = placed[b + 2]! - depthA, depthAC = placed[c + 2]! - depthA
     const lightA = placed[a + 3]!, lightAB = placed[b + 3]! - lightA, lightAC = placed[c + 3]! - lightA
 
