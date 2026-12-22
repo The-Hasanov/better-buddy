@@ -1,0 +1,22 @@
+{
+  "shared": { "eye": "#2b2145", "shine": "#ffffff", "blush": "#ff9db5" },
+  "palettes": {
+    "water": { "main": ["#5fb8e8", "#58c4c4"], "second": "#2f7fc4", "accent": "#ff9a7a", "light": "#fff1d6" },
+    "fire": { "main": ["#f28a4b", "#e8694a"], "second": "#c9432f", "accent": "#ffc94d", "light": "#ffe3b0" },
+    "grass": { "main": ["#8cc96b", "#6fb58a"], "second": "#4a8f52", "accent": "#ff9fb8", "light": "#fff2cf" },
+    "light": { "main": ["#ffdc96", "#ffeccb"], "second": "#e8b04f", "accent": "#ffb3c7", "light": "#fffaf0" },
+    "chaos": { "main": ["#a48ad8", "#8577cc"], "second": "#6654b0", "accent": "#ff8fc0", "light": "#f3e6ff" },
+    "electric": { "main": ["#ffd84f", "#f7c63c"], "second": "#4a5d9e", "accent": "#6fc8f0", "light": "#fff6d8" },
+    "ice": { "main": ["#a9dcf5", "#bfe3f7"], "second": "#5f9fd6", "accent": "#c3b0ee", "light": "#f6fbff" },
+    "rock": { "main": ["#b0a08e", "#a39a90"], "second": "#6f655c", "accent": "#e0a94a", "light": "#eaddc8" }
+  },
+  "limits": {
+    "headShare": [0.48, 0.6],
+    "eyeWidthShare": [0.19, 0.27],
+    "headSpan": 1.4,
+    "headPartRise": 0.3,
+    "earRise": 0.65,
+    "mouthWidthShare": 0.22,
+    "tailReach": 0.9
+  }
+}

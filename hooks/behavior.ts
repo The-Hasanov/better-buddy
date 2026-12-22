@@ -1,4 +1,5 @@
-import type { Act, Stats } from '../types'
+import type { Act, Element, Stats } from '../types'
+import { sparkOf } from './elements'
 import { around, chain, IDENTITY, move, pitchBy, rollBy, stretch, yawBy } from './matrix'
 import type { Matrix } from './matrix'
 import type { Part } from './mesh'
@@ -23,8 +24,10 @@ export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: bool
 
 export const FRAME_MS = 100
 
-const ACT_TICKS: Record<Act, number> = {
-  wave: 22, joy: 18, startle: 14, listen: 24, cuddle: 22, giggle: 16, stretch: 20, dance: 36, hatch: 26, wobble: 12,
+export const REVEAL_TICK = 38
+
+export const ACT_TICKS: Record<Act, number> = {
+  wave: 22, joy: 18, startle: 14, listen: 24, cuddle: 22, giggle: 16, stretch: 20, dance: 36, hatch: 26, wobble: 12, crack: REVEAL_TICK + 26,
 }
 const BLINK_TICKS = 2
 const EYE_SIZE = 1.22
@@ -33,6 +36,7 @@ const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
 const HEART = '#ff6f91'
 const SPARK = '#ffd75f'
+const AURA_TICKS = 70
 const SLEEPY = '#8fb8ff'
 
 export const newborn = (): Life => ({
@@ -154,6 +158,8 @@ const actPose = (pose: Pose, act: Act, tick: number): Pose => {
       return { ...pose, lean: swing(tick, 1.3) * 0.16 * fade }
     case 'hatch':
       return { ...pose, size: progress < 0.4 ? 0.35 + 0.8 * Math.sin((progress / 0.4) * 1.9) : 1, hop: progress < 0.5 ? 0.1 * fade : 0, armLeft: 1.7 * fade, armRight: 1.7 * fade, wingLift: swing(tick, 1.4) * 0.5, turn: 0, headTurn: 0 }
+    case 'crack':
+      return pose
   }
 }
 
@@ -207,18 +213,21 @@ export const placeParts = (life: Life, situation: Situation) => {
   }
 }
 
-const rise = (text: string, color: string, tick: number, starts: readonly (readonly [number, number, number])[]): Glyph[] =>
+export const rise = (text: string, color: string, tick: number, starts: readonly (readonly [number, number, number])[]): Glyph[] =>
   starts
     .filter(([, , delay]) => tick >= delay && tick < delay + 12)
     .map(([x, y, delay]) => ({ text, color, x: x + Math.sin((tick - delay) * 0.6) * 0.03, y: y - (tick - delay) * 0.02 }))
 
-export const glyphsOf = (life: Life): Glyph[] => {
+export const glyphsOf = (life: Life, element: Element | null): Glyph[] => {
+  const { glyph, color } = sparkOf(element)
+
   if (life.isAsleep) return rise('z', SLEEPY, life.tick % 30, [[0.72, 0.28, 0], [0.82, 0.22, 10], [0.76, 0.3, 18]])
   if (life.act === 'cuddle' || life.act === 'giggle') return rise('♥', HEART, life.actTick, [[0.15, 0.35, 0], [0.86, 0.3, 4], [0.24, 0.24, 9]])
-  if (life.act === 'joy' || life.act === 'hatch') return rise('✦', SPARK, life.actTick, [[0.1, 0.4, 0], [0.9, 0.35, 2], [0.2, 0.24, 6], [0.8, 0.24, 10]])
+  if (life.act === 'joy' || life.act === 'hatch') return rise(glyph, color, life.actTick, [[0.1, 0.4, 0], [0.9, 0.35, 2], [0.2, 0.24, 6], [0.8, 0.24, 10]])
   if (life.act === 'dance') return rise('♪', SPARK, life.actTick % 18, [[0.12, 0.35, 0], [0.88, 0.3, 6]])
   if (life.act === 'startle') return [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }]
   if (life.act === 'listen') return [{ text: '?', color: SLEEPY, x: 0.86, y: 0.14 }]
+  if (element && !life.act) return rise(glyph, color, life.tick % AURA_TICKS, [[0.12, 0.5, 0], [0.9, 0.42, 5]])
 
   return []
 }

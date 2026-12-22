@@ -1,8 +1,9 @@
 import type { Identity, Rarity } from '../types'
+import { ELEMENT_NAMES, ELEMENTS } from './elements'
 
 const SPECIES = [
   ['red panda', 'a round red panda with a ringed tail and white cheeks'],
-  ['axolotl', 'a chubby pink axolotl with three soft gills on each side of the head'],
+  ['axolotl', 'a chubby axolotl with a wide, sweet face and three short, soft gills close to each side of the head'],
   ['baby dragon', 'a chubby baby dragon with tiny wings, two small horns and a round belly'],
   ['penguin chick', 'a fluffy penguin chick with a big belly and small flippers'],
   ['otter', 'a small brown otter with a cream belly and a thick tail'],
@@ -45,6 +46,8 @@ const rollStat = (bonus: number, random: Random) => Math.min(100, Math.round(10 
 
 export const rollIdentity = (random: Random, now: number): Identity => {
   const [species, look] = pick(SPECIES, random)
+  const element = pick(ELEMENT_NAMES, random)
+  const gift = ELEMENTS[element].bonus
   const rarityRoll = random()
   const [rarity, , bonus] = RARITIES.find(([, limit]) => rarityRoll < limit) ?? RARITIES[0]!
 
@@ -54,16 +57,17 @@ export const rollIdentity = (random: Random, now: number): Identity => {
     species,
     look,
     rarity,
+    element,
     traits: pickTwo(TRAITS, random),
     quirk: pick(QUIRKS, random),
     loves: pick(LOVES, random),
     fears: pick(FEARS, random),
     stats: {
-      energy: rollStat(bonus, random),
-      curiosity: rollStat(bonus, random),
-      kindness: rollStat(bonus, random),
-      cheek: rollStat(bonus, random),
-      courage: rollStat(bonus, random),
+      energy: rollStat(bonus + (gift.energy ?? 0), random),
+      curiosity: rollStat(bonus + (gift.curiosity ?? 0), random),
+      kindness: rollStat(bonus + (gift.kindness ?? 0), random),
+      cheek: rollStat(bonus + (gift.cheek ?? 0), random),
+      courage: rollStat(bonus + (gift.courage ?? 0), random),
     },
     bornAt: now,
   }

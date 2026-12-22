@@ -6,9 +6,11 @@ export type Run = { text: string; color?: string; backgroundColor?: string }
 export type Glyph = { text: string; color: string; x: number; y: number }
 type Paint = readonly [number, number, number]
 type Sample = Paint | undefined
+type Fineness = { x: number; y: number }
 
-const FINE_X = 2
-const FINE_Y = 4
+const LARGE_ROWS = 16
+const SMOOTH: Fineness = { x: 2, y: 4 }
+const QUICK: Fineness = { x: 1, y: 2 }
 const VIEW_HEIGHT = 1.24
 const VIEW_FLOOR = -0.07
 const CAMERA_DISTANCE = 5
@@ -131,13 +133,13 @@ const dominantOf = (samples: readonly Sample[]): Sample => {
   return meanOf(nearFirst.length >= nearSecond.length ? nearFirst : nearSecond)
 }
 
-const shrink = ({ width, height, paints }: Canvas) => {
+const shrink = ({ width, height, paints }: Canvas, fine: Fineness) => {
   const small: Sample[] = []
 
-  for (let y = 0; y < height; y += FINE_Y) {
-    for (let x = 0; x < width; x += FINE_X) {
+  for (let y = 0; y < height; y += fine.y) {
+    for (let x = 0; x < width; x += fine.x) {
       const group: Sample[] = []
-      for (let dy = 0; dy < FINE_Y; dy += 1) for (let dx = 0; dx < FINE_X; dx += 1) group.push(paints[(y + dy) * width + x + dx])
+      for (let dy = 0; dy < fine.y; dy += 1) for (let dx = 0; dx < fine.x; dx += 1) group.push(paints[(y + dy) * width + x + dx])
       small.push(dominantOf(group))
     }
   }
@@ -184,10 +186,11 @@ const joinRuns = (cells: readonly Run[]) =>
   }, [])
 
 export const renderParts = (parts: readonly Part[], place: (part: Part) => Matrix, glyphs: readonly Glyph[], { columns, rows }: Size): Run[][] => {
-  const canvas = createCanvas(columns * 2 * FINE_X, rows * 2 * FINE_Y)
+  const fine = rows >= LARGE_ROWS ? QUICK : SMOOTH
+  const canvas = createCanvas(columns * 2 * fine.x, rows * 2 * fine.y)
   for (const part of parts) drawPart(canvas, part, place(part))
 
-  const samples = shrink(canvas)
+  const samples = shrink(canvas, fine)
   const sampleAt = (x: number, y: number) => samples[y * columns * 2 + x]
 
   return Array.from({ length: rows }, (_, row) =>

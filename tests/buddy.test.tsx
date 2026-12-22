@@ -15,6 +15,21 @@ const CELL = {
   props: { maxColumns: 64, floatRows: 8, floatColumns: 40, isWorking: false, view: {} },
 } as const
 
+const PANE = {
+  plugin: 'better-buddy',
+  component: 'Pane',
+  requestId: 'buddy',
+  surface: 'terminal',
+  props: { title: 'Better Buddy', isFocused: true, bodyColumns: 160, placement: 'full', scroll: { offset: 0, bodyRows: 48, contentRows: 48 }, view: {} },
+} as unknown as typeof CELL
+
+const BAND = {
+  plugin: 'better-buddy',
+  component: 'AbovePrompt',
+  surface: 'terminal',
+  props: { isCollapsed: false, isWorking: false, maxRows: 20, bodyColumns: 100, scroll: { offset: 0, bodyRows: 20, contentRows: 1 }, view: {} },
+} as unknown as typeof CELL
+
 const MOCHI: Identity = {
   ...rollIdentity(() => 0.5, 0),
   name: 'Mochi',
@@ -25,6 +40,9 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const clock = mock.clock(on)
   const asked: string[] = []
   const submitted: string[] = []
+  const spawned: string[] = []
+  const toasts: string[] = []
+  const opened: { id: string; placement?: string }[] = []
   mock.store(on)
   mock.env(on, { HOME: '/home/me' })
   const nameOf = (path: string) => path.replace(/^.*better-buddy\//, '')
@@ -53,7 +71,27 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: { isAnswered: true, text: reply, usage: {} } } as never
   })
 
-  return { clock, asked, submitted, files }
+  on('fs.list', (_, e) => {
+    const inside = Object.keys(files).filter(name => name.startsWith(`${nameOf(String(e.path))}/`))
+    const names = new Set(inside.map(name => name.split('/')[1]!))
+    return { value: [...names].map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) } as never
+  })
+  on('ui.open', (_, e) => {
+    opened.push(e)
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.close', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('agent.spawn', (_, e) => {
+    spawned.push((e as unknown as { subagent_type: string }).subagent_type)
+    return { model: 'test', agentId: 'hatcher-1' }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: string }).text))
+    return { value: undefined } as never
+  })
+
+  return { clock, asked, submitted, spawned, toasts, opened, files }
 }
 
 const begin = { cwd: '/', surface: 'terminal', isInteractive: true } as const
@@ -68,6 +106,7 @@ test('a hatched buddy greets the user and shows its name', async ($, on) => {
   await $.session.start(begin)
   await settle(clock)
   const ui = await $.ui.mount(CELL)
+  await ui.advance(200)
 
   expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
   expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
@@ -80,6 +119,7 @@ test('a click pets the buddy, and it answers for some seconds', async ($, on) =>
   await settle(clock)
   await clock.advance(9_000)
   const ui = await $.ui.mount(CELL)
+  await ui.advance(200)
 
   await ui.pointer({ type: 'down', x: 12, y: 5, button: 'left' })
   await settle(clock)
@@ -109,6 +149,53 @@ test('its name in a prompt makes it answer in its own voice', async ($, on) => {
   await ui.unmount()
 })
 
+test('it remembers the last talk', async ($, on) => {
+  const { clock, asked } = setUp(on, hatched(), 'Tell me about the blue button.')
+  await $.session.start(begin)
+  await settle(clock)
+  await $.prompt.submit(typed('Mochi, I am tired today'))
+  await settle(clock)
+  await $.prompt.submit(typed('Mochi, what did I say?'))
+  await settle(clock)
+
+  expect(asked[0]).not.toContain('oldest first')
+  expect(asked[1]).toContain('Developer: Mochi, I am tired today')
+  expect(asked[1]).toContain('Mochi: Tell me about the blue button.')
+})
+
+const PIP: Identity = { ...MOCHI, id: 'pip-1', name: 'Pip', bornAt: MOCHI.bornAt + 1 }
+const withPip = () => ({
+  ...hatched(),
+  'friends/pip-pip-1/identity.json': JSON.stringify(PIP),
+  'friends/pip-pip-1/model.json': JSON.stringify({ ...DUMPLING, id: 'pip' }),
+})
+
+test('a friend comes when the user calls it, answers, and goes home', async ($, on) => {
+  const { clock } = setUp(on, withPip(), 'You called? I ran!')
+  await $.session.start(begin)
+  await settle(clock)
+  await clock.advance(9_000)
+  const ui = await $.ui.mount(CELL)
+  expect(await ui.find({ type: 'Text', text: /^Pip$/ })).toBeUndefined()
+
+  await $.prompt.submit(typed('Pip, come here!'))
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /^Pip$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Mochi$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Pip: You called\? I ran!$/ })).toBeDefined()
+
+  await clock.advance(7_000)
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /^Pip$/ })).toBeUndefined()
+
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Text', text: /Best friend: Pip/ })).toBeDefined()
+  await pane.unmount()
+  await ui.unmount()
+})
+
 test('without its own voice it sends nothing to a model', { options: { voice: false } }, async ($, on) => {
   const { clock, asked } = setUp(on, hatched())
   await $.session.start(begin)
@@ -119,35 +206,119 @@ test('without its own voice it sends nothing to a model', { options: { voice: fa
   expect(asked.length).toBe(0)
 })
 
-test('/better-buddy lays an egg, asks Claude for a model, and hatches when the model arrives', async ($, on) => {
-  const { clock, submitted, files } = setUp(on, {})
+const nameIn = (file: string | undefined) => (JSON.parse(file ?? '{}') as Identity).name
+
+test('a new egg waits beside the prompt, and the crack and the reveal use the full screen', async ($, on) => {
+  const { clock, submitted, spawned, toasts, opened, files } = setUp(on, hatched())
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
-  await clock.advance(400)
   await settle(clock)
-  const ui = await $.ui.mount(CELL)
+  expect(spawned.length).toBe(0)
+  const gallery = await $.ui.mount(PANE)
+  expect(await gallery.find({ type: 'Text', text: /New egg/ })).toBeDefined()
+  await gallery.key({ key: 'right', in: 'stage' })
+  await settle(clock)
+  expect(await gallery.find({ type: 'Text', text: /^A new egg$/ })).toBeDefined()
+  expect(spawned.length).toBe(0)
+  await gallery.key({ key: 'return', in: 'stage' })
+  await settle(clock)
+  await gallery.unmount()
+  opened.length = 0
+  const cell = await $.ui.mount(CELL)
 
-  expect(submitted.some(text => text.includes('better-buddy:hatch'))).toBe(true)
-  expect('identity.json' in files).toBe(true)
-  expect(await ui.find({ type: 'Text', text: /An egg/ })).toBeDefined()
+  expect(spawned).toEqual(['better-buddy:hatcher'])
+  expect(submitted.length).toBe(0)
+  expect(nameIn(files['identity.json'])).toBe('Mochi')
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
 
-  files['model.json'] = JSON.stringify(DUMPLING)
+  await cell.pointer({ type: 'down', x: 12, y: 5, button: 'left' })
+  await settle(clock)
+  expect(opened.length).toBe(0)
+
+  files['egg/model.json'] = JSON.stringify({ ...DUMPLING, id: 'hatchling' })
   await clock.advance(2_100)
   await settle(clock)
-  expect(await ui.find({ type: 'Text', text: /An egg/ })).toBeUndefined()
-  await ui.unmount()
+  expect(await cell.find({ type: 'Text', text: /Mochi| egg/ })).toBeUndefined()
+  expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
+
+  const hatchling = nameIn(files['egg/identity.json'])
+  const band = await $.ui.mount(BAND)
+  expect((await band.findAll({ type: 'Text' })).length > 20).toBe(true)
+  await band.press({ key: 'open-egg' })
+  await settle(clock)
+  expect(opened.map(({ placement }) => placement)).toEqual(['full'])
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Text', text: new RegExp(hatchling) })).toBeUndefined()
+
+  await pane.advance(200)
+  await settle(clock)
+  await pane.advance(4_500)
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: new RegExp(`${hatchling} the`) })).toBeDefined()
+  expect(nameIn(files['identity.json'])).toBe(hatchling)
+  expect('egg/identity.json' in files).toBe(false)
+  expect(Object.keys(files).filter(name => name.startsWith('friends/mochi-')).length).toBe(2)
+
+  await pane.advance(3_000)
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /Energy/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  await pane.unmount()
+  await band.unmount()
+  await cell.unmount()
 })
 
-test('a new hatch keeps the old friend', async ($, on) => {
-  const { clock, files } = setUp(on, hatched())
+test('with no buddy, the command gets the first egg', async ($, on) => {
+  const { clock, spawned, opened, files } = setUp(on, {})
   await $.session.start(begin)
   await settle(clock)
-  await $.command.run({ command: 'better-buddy', args: 'new' } as never)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
 
+  expect(spawned).toEqual(['better-buddy:hatcher'])
+  expect(opened.length).toBe(0)
+  expect('egg/identity.json' in files).toBe(true)
+})
+
+test('the gallery shows all buddies, and Enter takes the selected one', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Text', text: /^Mochi the/ })).toBeDefined()
+
+  await pane.key({ key: 'right', in: 'stage' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /^Pip the/ })).toBeDefined()
+  expect(nameIn(files['identity.json'])).toBe('Mochi')
+
+  await pane.key({ key: 'return', in: 'stage' })
+  await settle(clock)
+  expect(nameIn(files['identity.json'])).toBe('Pip')
   expect(Object.keys(files).filter(name => name.startsWith('friends/mochi-')).length).toBe(2)
-  expect('model.json' in files).toBe(false)
+  await pane.unmount()
+})
+
+const reportOf = (subagentType: string, text: string) =>
+  ({ agentId: 'hatcher-1', subagentType, provider: { plugin: 'better-buddy', tier: 'user' }, status: 'completed', text }) as never
+
+test('the hatcher report stays out of the chat, and a failure asks the user for help', async ($, on) => {
+  const { clock, toasts } = setUp(on, {})
+  on('agent.report', (_, e) => ({ text: e.text }))
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+
+  const report = await $.agent.report(reportOf('better-buddy:hatcher', '3D Builds needs a Pro plan.'))
+  expect(report.consumed !== undefined).toBe(true)
+  expect(toasts.some(text => text.includes('3D Builds needs a Pro plan.'))).toBe(true)
+
+  const other = await $.agent.report(reportOf('Explore', 'found it'))
+  expect(other.text).toBe('found it')
 })
 
 const CALM: Situation = { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: MOCHI.stats }
