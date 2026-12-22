@@ -1,7 +1,7 @@
 import type { Act, Element, Stats } from '../types'
 import { sparkOf } from './elements'
-import { around, chain, IDENTITY, move, pitchBy, rollBy, stretch, yawBy } from './matrix'
-import type { Matrix } from './matrix'
+import { around, chain, IDENTITY, move, pitchBy, pointAlong, rollBy, stretch, unitOf, yawBy } from './matrix'
+import type { Matrix, Vector } from './matrix'
 import type { Part } from './mesh'
 import type { Glyph } from './render'
 
@@ -27,7 +27,7 @@ export const FRAME_MS = 100
 export const REVEAL_TICK = 38
 
 export const ACT_TICKS: Record<Act, number> = {
-  wave: 22, joy: 18, startle: 14, listen: 24, cuddle: 22, giggle: 16, stretch: 20, dance: 36, hatch: 26, wobble: 12, crack: REVEAL_TICK + 26,
+  wave: 22, joy: 18, startle: 14, listen: 24, cuddle: 22, giggle: 16, stretch: 20, dance: 36, hatch: 26, wobble: 12, crack: REVEAL_TICK + 26, farewell: 32,
 }
 const BLINK_TICKS = 2
 const EYE_SIZE = 1.22
@@ -35,6 +35,8 @@ const SHUT = 0.2
 const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
 const STRIDE_SPEED = 0.9
+const WAVE_LENGTH = 0.6
+const BEHIND_HEAD = 0.14
 const HEART = '#ff6f91'
 const SPARK = '#ffd75f'
 const AURA_TICKS = 70
@@ -110,7 +112,7 @@ export const liveOneTick = (life: Life, situation: Situation): Life => {
 type Pose = {
   hop: number; squash: number; turn: number; lean: number
   headTurn: number; headNod: number; headTilt: number
-  eyeOpen: number; earLift: number; wingLift: number; armLeft: number; armRight: number; tailWag: number; size: number; step: number
+  eyeOpen: number; earLift: number; wingLift: number; armLeft: number; armRight: number; tailWag: number; size: number; step: number; waveShare: number
 }
 
 const swing = (tick: number, speed: number) => Math.sin(tick * speed)
@@ -123,7 +125,7 @@ const restingPose = (life: Life, { isWorking, isTalking, stride = 0 }: Situation
   if (life.isAsleep) {
     return {
       hop: 0, squash: 0.07 + breath * 0.025, turn: RESTING_TURN, lean: 0.03, headTurn: -0.1, headNod: 0.34 + breath * 0.03, headTilt: 0.14,
-      eyeOpen: SHUT, earLift: -0.2, wingLift: -0.15, armLeft: 0, armRight: 0, tailWag: 0.2, size: 1, step: 0,
+      eyeOpen: SHUT, earLift: -0.2, wingLift: -0.15, armLeft: 0, armRight: 0, tailWag: 0.2, size: 1, step: 0, waveShare: 0,
     }
   }
 
@@ -143,6 +145,7 @@ const restingPose = (life: Life, { isWorking, isTalking, stride = 0 }: Situation
     tailWag: swing(life.tick, isWorking ? 0.3 : 0.14) * 0.22,
     size: 1,
     step: swing(life.tick, STRIDE_SPEED) * 0.55 * stride,
+    waveShare: 0,
   }
 }
 
@@ -153,6 +156,12 @@ const actPose = (pose: Pose, act: Act, tick: number): Pose => {
   switch (act) {
     case 'wave':
       return { ...pose, turn: pose.turn * (1 - fade), armRight: fade * (1.9 + swing(tick, 1.1) * 0.35), headTilt: fade * 0.16, headTurn: 0, earLift: fade * 0.2 }
+    case 'farewell': {
+      const lift = Math.min(1, progress * 5, (1 - progress) * 5)
+      const sway = swing(tick, 0.75)
+
+      return { ...pose, turn: pose.turn * (1 - lift), lean: -sway * 0.04 * lift, armRight: lift > 0 ? 2.15 + sway * 0.45 : 0, waveShare: lift, headTilt: lift * 0.14, headTurn: 0, wingLift: lift * (0.55 + sway * 0.45), tailWag: sway * 0.3 }
+    }
     case 'joy':
       return { ...pose, hop: bounce(progress, 2) * 0.12, squash: -bounce(progress, 2) * 0.05, armLeft: fade * 1.6, armRight: fade * 1.6, wingLift: swing(tick, 1.6) * 0.5, tailWag: swing(tick, 1.3) * 0.5, earLift: 0.25 }
     case 'startle':
@@ -188,6 +197,30 @@ const raiseArm = (angle: number) => {
   return chain(rollBy(angle), stretch(reach, reach, reach))
 }
 
+const handOf = ({ positions, pivot }: Part): Vector => {
+  let farthest = 0
+  let hand: Vector = [0, 0, -1]
+  for (let at = 0; at < positions.length; at += 3) {
+    const reach: Vector = [positions[at]! - pivot[0], positions[at + 1]! - pivot[1], positions[at + 2]! - pivot[2]]
+    const length = Math.hypot(...reach)
+    if (length > farthest) {
+      farthest = length
+      hand = reach
+    }
+  }
+
+  return hand
+}
+
+const waveBesideHead = (arm: Part, angle: number, share: number) => {
+  const hand = handOf(arm)
+  const rest = unitOf(hand)
+  const raised: Vector = [-Math.sin(angle), BEHIND_HEAD, -Math.cos(angle)]
+  const blend = (axis: 0 | 1 | 2) => rest[axis] + (raised[axis] - rest[axis]) * share
+
+  return pointAlong(rest, unitOf([blend(0), blend(1), blend(2)]), 1 + share * (WAVE_LENGTH / Math.hypot(...hand) - 1))
+}
+
 export const placeParts = (life: Life, situation: Situation) => {
   const pose = poseOf(life, situation)
   const wide = pose.size * (1 + pose.squash / 2)
@@ -211,7 +244,11 @@ export const placeParts = (life: Life, situation: Situation) => {
 
   return (parts: readonly Part[]) => {
     const pivotOf = (joint: string) => parts.find(part => part.joint === joint)?.pivot ?? [0, 0, 0]
-    const local = (joint: string) => around(pivotOf(joint), turnFor(joint))
+    const local = (joint: string) => {
+      const arm = joint === 'arm_right' && pose.waveShare > 0 ? parts.find(part => part.joint === joint) : undefined
+
+      return around(pivotOf(joint), arm ? waveBesideHead(arm, pose.armRight, pose.waveShare) : turnFor(joint))
+    }
     const head = chain(root, local('head'))
 
     return ({ joint }: Part): Matrix => {

@@ -1,6 +1,7 @@
 import type { Act, Stats } from '../types'
-import { liveOneTick, newborn, startAct } from './behavior'
+import { ACT_TICKS, liveOneTick, newborn, startAct } from './behavior'
 import type { Life } from './behavior'
+import { ASH_TICKS } from './ashes'
 import { BALL_RADIUS, PLATFORM_HEIGHT, SWING_TOP } from './equipment'
 
 type Random = () => number
@@ -17,7 +18,7 @@ type Task =
   | { kind: 'fetch' }
   | { kind: 'snack'; appleId: number; ticks: number; biteTick: number | null }
   | { kind: 'nap'; ticks: number }
-  | { kind: 'vanish'; tick: number }
+  | { kind: 'vanish'; tick: number; words: string }
 
 export type Guest = { id: string; stats: Stats }
 export type Player = Guest & { x: number; y: number; z: number; facing: number; roll: number; stride: number; life: Life; task: Task }
@@ -26,7 +27,8 @@ type Apple = Spot & { id: number; z: number; speedZ: number; place: 'tree' | 'gr
 export type PlayNews = { kind: 'catch' | 'eat'; playerId: string }
 export type World = { tick: number; halfWidth: number; players: readonly Player[]; ball: Ball; apples: readonly Apple[]; news: readonly PlayNews[] }
 
-export const VANISH_TICKS = 26
+export const GOODBYE_TICKS = ACT_TICKS.farewell + 2
+export const VANISH_TICKS = GOODBYE_TICKS + ASH_TICKS
 const DEPTH = 3.75
 const WALK = 0.075
 const RUN = 0.15
@@ -120,10 +122,10 @@ export const cuePlayer = (world: World, playerId: string, act: Act): World => {
   return player ? change(world, playerId, { life: startAct(player.life, act), task: player.task.kind === 'nap' ? rest(30) : player.task }) : world
 }
 
-export const sendToVoid = (world: World, playerId: string): World => {
+export const sendToVoid = (world: World, playerId: string, words: string): World => {
   const player = world.players.find(({ id }) => id === playerId)
 
-  return player && player.task.kind !== 'vanish' ? change(world, playerId, { task: { kind: 'vanish', tick: 0 }, life: startAct(player.life, 'startle') }) : world
+  return player && player.task.kind !== 'vanish' ? change(world, playerId, { task: { kind: 'vanish', tick: 0, words }, life: startAct(player.life, 'farewell') }) : world
 }
 
 const lastTaskOf = (task: Task): Task => (task.kind === 'go' ? lastTaskOf(task.next) : task)
@@ -418,7 +420,7 @@ const doTask = (world: World, player: Player, random: Random): World => {
 
       return change(world, player.id, { ...stand(player), life: { ...player.life, act: null, isAsleep: true }, task: { kind: 'nap', ticks: task.ticks - 1 } })
     case 'vanish':
-      return change(world, player.id, { stride: 0, z: player.z * 0.6, facing: player.facing + task.tick * 0.05, task: { kind: 'vanish', tick: Math.min(VANISH_TICKS, task.tick + 1) } })
+      return change(world, player.id, { ...stand(player), task: { ...task, tick: Math.min(VANISH_TICKS, task.tick + 1) } })
   }
 }
 

@@ -2,14 +2,21 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import type { Identity } from '../types'
-import { liveOneTick, newborn } from '../hooks/behavior'
+import type { Identity, Rarity } from '../types'
+import { liveOneTick, newborn, startAct } from '../hooks/behavior'
+import { hatchScene } from '../hooks/hatching'
+import { buildCrackingEgg, unpackModel } from '../hooks/mesh'
+import { shineOf, sparksAround } from '../hooks/rarity'
 import type { Situation } from '../hooks/behavior'
+import { ASH_TICKS, burnAway, scatterAshes } from '../hooks/ashes'
+import { EMPTY } from '../hooks/render'
 import { buildGlb, buildStl } from '../hooks/export'
+import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
-import { rollIdentity } from '../hooks/roll'
+import { rollIdentity, SPECIES } from '../hooks/roll'
+import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { cleanLine } from '../hooks/voice'
 import { DUMPLING } from './dumpling'
 
@@ -554,7 +561,7 @@ test('buddies play everywhere, stay on the playground, and the void takes one aw
   }
   expect([...kinds].toSorted()).toEqual(['chase', 'flee', 'go', 'kick', 'meet', 'nap', 'rest', 'slide', 'swing'])
 
-  world = welcomeGuests(sendToVoid(world, 'a'), guests.slice(1), 4, random)
+  world = welcomeGuests(sendToVoid(world, 'a', 'Bye!'), guests.slice(1), 4, random)
   expect(world.players.length).toBe(4)
   for (let tick = 0; tick < VANISH_TICKS; tick += 1) world = playOneTick(world, null, random)
   expect(welcomeGuests(world, guests.slice(1), 4, random).players.map(({ id }) => id)).toEqual(['b', 'c', 'd'])
@@ -637,6 +644,77 @@ test('a shaken apple falls, exactly one buddy eats it, and it grows again', () =
   expect(meals).toBe(3)
   for (let tick = 0; tick < 320; tick += 1) world = playOneTick(world, null, random)
   expect(world.apples.every(({ place }) => place === 'tree')).toBe(true)
+})
+
+test('a buddy that leaves becomes ash from the edge inward, until nothing is left', () => {
+  const picture = { columns: 6, rows: 6, samples: new Int32Array(144).map((_, at) => (at % 12 > 0 && at % 12 < 11 && at > 11 && at < 132 ? 0x2fc9a8 : EMPTY)) }
+  const solidAt = (tick: number) => burnAway(picture, tick).filter(paint => paint !== EMPTY).length
+  const flakesAt = (tick: number) => {
+    let flakes = 0
+    scatterAshes(picture, tick, () => (flakes += 1))
+    return flakes
+  }
+  const solids = Array.from({ length: ASH_TICKS + 1 }, (_, tick) => solidAt(tick))
+
+  expect(solids[0]).toBe(100)
+  expect(solids.every((solid, tick) => tick === 0 || solid <= solids[tick - 1]!)).toBe(true)
+  expect(solids[ASH_TICKS]).toBe(0)
+  expect(flakesAt(ASH_TICKS / 2) > 30).toBe(true)
+  expect(flakesAt(ASH_TICKS)).toBe(0)
+  const half = burnAway(picture, 18)
+  expect(half[12 * 6 + 5]).not.toBe(EMPTY)
+  expect(half[12 * 6 + 10]).toBe(EMPTY)
+})
+
+test('a buddy says goodbye on the playground before it leaves', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  for (const key of ['right', 'v', 'y']) {
+    await pane.key({ key, in: 'pad' })
+    await settle(clock)
+  }
+  expect(await wordsOnPlayground(pane)).toMatch(/Goodbye!|Bye!/)
+  expect(await pane.find({ type: 'Text', text: /^Goodbye, Pip\.$/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('only the eggs and the bodies of rare and legendary buddies shine', () => {
+  const life = { ...startAct(newborn(), 'crack'), actTick: 34 }
+  const egg = unpackModel(buildCrackingEgg('water'))
+  const buddy = unpackModel(DUMPLING)
+  const partsOf = (rarity: Rarity) => hatchScene(life, CALM, 'water', rarity, egg, buddy).parts.length
+
+  expect(partsOf('uncommon')).toBe(partsOf('common'))
+  expect(partsOf('rare') > partsOf('common')).toBe(true)
+  expect(partsOf('legendary') > partsOf('rare')).toBe(true)
+  expect(sparksAround(shineOf('common'), 5)).toEqual([])
+  expect(sparksAround(shineOf('legendary'), 5).length > sparksAround(shineOf('rare'), 5).length).toBe(true)
+})
+
+const PALETTE = { main: ['#111111', '#222222'], second: '#333333', accent: '#444444', light: '#555555' }
+const TEST_STYLE = { palettes: Object.fromEntries(ELEMENT_NAMES.map(element => [element, PALETTE])), shared: { eye: '#666666', shine: '#777777', blush: '#888888' } }
+
+test('each animal has a template that works with each element', () => {
+  expect(SPECIES.map(([name]) => name).toSorted()).toEqual(SPECIES_NAMES.toSorted())
+
+  for (const species of [...SPECIES_NAMES, 'moon cat']) {
+    for (const element of ELEMENT_NAMES) {
+      const parts = designBuddy({ id: 'a1b2c3d4', species, element }, TEST_STYLE)!
+      const names = parts.map(({ name }) => name)
+      expect(['body', 'head', 'eye_left', 'eye_right'].every(name => names.includes(name))).toBe(true)
+      expect(names.filter(name => /_mark$/.test(name)).length).toBe(1)
+      expect(new Set(names).size).toBe(names.length)
+      expect(parts.every(({ color, shapes }) => /^#\d{6}$/.test(color) && shapes.length > 0 && !shapes.join().includes('NaN'))).toBe(true)
+    }
+  }
+  expect(designBuddy({ id: '1', species: 'chair', element: 'fire' }, TEST_STYLE)).toBe(null)
+})
+
+test('two buddies of one species are not equal, and one buddy is always the same', () => {
+  const draw = (id: string) => JSON.stringify(designBuddy({ id, species: 'fox kit', element: 'fire' }, TEST_STYLE))
+
+  expect(draw('00ff12aa')).toBe(draw('00ff12aa'))
+  expect(draw('00ff12aa')).not.toBe(draw('71c3d2e4'))
 })
 
 test('the ball key makes the selected buddy catch, and the card counts it', async ($, on) => {

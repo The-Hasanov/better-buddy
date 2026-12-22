@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Act, Cue, Identity, PackedModel, Rarity, Size as BuddySize, Stage, Stats, Visit } from '../types'
+import type { Act, Cue, Identity, PackedModel, Size as BuddySize, Stage, Stats, Visit } from '../types'
 import { banishBuddy, exportBuddy, readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, saveIdentity, seatBuddy, seatHatchling, writeEgg } from './home'
 import type { Buddy } from './home'
 import type { PadMessage } from './pad'
@@ -11,6 +11,7 @@ import type { Playground } from './playground'
 import type { PlayNews } from './play'
 import { FRAME_MS, newborn, placeParts, startAct } from './behavior'
 import { buildEgg, unpackModel } from './mesh'
+import { RARITY_COLORS, shineOf, sparksAround } from './rarity'
 import { renderParts } from './render'
 import type { Size } from './render'
 import { rollIdentity } from './roll'
@@ -59,7 +60,6 @@ const LONG_TURN_MS = 15_000
 const EXCERPT = 400
 const HELP_TOAST_MS = 15_000
 
-const RARITY_COLORS: Record<Rarity, string> = { common: '#5fc9b8', uncommon: '#7ed957', rare: '#5b9dff', legendary: '#ffb347' }
 const EGG_COLOR = '#fff3d0'
 const VOID_COLOR = '#d48cff'
 const EGG_STATS: Stats = { energy: 50, curiosity: 50, kindness: 50, cheek: 50, courage: 50 }
@@ -541,11 +541,13 @@ const sendSelectedToVoid = async ($: EngineInterface) => {
   await $.ui.focus({ requestId: PANE, key: PAD })
 }
 
-const sayGoodbye = async ($: EngineInterface, { id, name }: Identity) => {
+const sayGoodbye = async ($: EngineInterface, identity: Identity) => {
+  const { id, name } = identity
+  const words = pickLine('goodbye', identity) ?? 'Goodbye!'
   await forgetBuddy($, id)
   models.delete(id)
   const nextId = await followDeletedBuddy($)
-  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, buddyId: nextId, leavingId: id, news: `${name} is in the void now. Goodbye, ${name}.` })
+  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, buddyId: nextId, leaving: { id, words }, news: `Goodbye, ${name}.` })
 }
 
 const changeSize = async ($: EngineInterface) => {
@@ -706,17 +708,17 @@ const describeEgg = (egg: Identity | null, isReady: boolean) => {
   }
 }
 
-const drawReadyEgg = ({ element, stats }: Identity, tick: number) => {
+const drawReadyEgg = ({ element, stats, rarity }: Identity, tick: number) => {
   const parts = unpackModel(buildEgg(element ?? null))
   const frame = tick % (EGG_WOBBLE_FRAMES * 2)
   const life = frame < EGG_WOBBLE_FRAMES ? { ...startAct(newborn(), 'wobble'), actTick: frame * 2 } : newborn()
   const place = placeParts(life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats })
 
-  return renderParts(parts, place(parts), [], sizeWithin(READY_EGG_ROWS, Infinity))
+  return renderParts(parts, place(parts), sparksAround(shineOf(rarity), tick * 3), sizeWithin(READY_EGG_ROWS, Infinity))
 }
 
-const STILL: Pick<PetProps, 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'isPaused' | 'friendSide'> = {
-  cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, isPaused: false, friendSide: null,
+const STILL: Pick<PetProps, 'rarity' | 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'isPaused' | 'friendSide'> = {
+  rarity: null, cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, isPaused: false, friendSide: null,
 }
 
 export const register: Register = (on, options) => {
@@ -970,6 +972,7 @@ export const register: Register = (on, options) => {
       isEgg: !identity,
       isEggReady,
       element: (identity ?? egg)?.element ?? null,
+      rarity: identity?.rarity ?? null,
       cue: isPlayground ? await read($, cueAtom) : null,
       isTalking: speech !== null,
       isCracking: stage.scene === 'crack',
@@ -1005,11 +1008,11 @@ export const register: Register = (on, options) => {
         const model = models.get(buddy.id)
         const label = buddy.id === current?.id ? `♥ ${buddy.name}` : buddy.name
 
-        return model ? [{ id: buddy.id, stats: buddy.stats, model, label, color: RARITY_COLORS[buddy.rarity], element: buddy.element ?? null, size: sizeOf(buddy) }] : []
+        return model ? [{ id: buddy.id, stats: buddy.stats, model, label, color: RARITY_COLORS[buddy.rarity], element: buddy.element ?? null, rarity: buddy.rarity, size: sizeOf(buddy) }] : []
       }),
-      egg: { id: EGG_ID, label: eggLabelOf(egg, isEggReady), color: EGG_COLOR, element: egg?.element ?? null, isReady: isEggReady },
+      egg: { id: EGG_ID, label: eggLabelOf(egg, isEggReady), color: EGG_COLOR, element: egg?.element ?? null, rarity: isEggReady ? egg.rarity : 'common', isReady: isEggReady },
       selectedId: stage.buddyId,
-      leavingId: stage.leavingId ?? null,
+      leaving: stage.leaving ?? null,
       isTalking: speech !== null,
       cue: await read($, cueAtom),
     }

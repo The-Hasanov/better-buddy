@@ -1,18 +1,19 @@
-import type { Element, Size as BuddySize } from '../types'
+import type { Element, Rarity, Size as BuddySize } from '../types'
+import { ASH_TICKS, burnAway, scatterAshes } from './ashes'
 import { glyphsOf, placeParts } from './behavior'
 import type { Life, Situation } from './behavior'
-import { sparkOf } from './elements'
 import { APPLE, BALL, BALL_RADIUS, NEST, SLIDE, SWING, TREE, turnSwing } from './equipment'
 import { chain, IDENTITY, rollBy, stretch, yawBy } from './matrix'
 import type { Matrix } from './matrix'
 import type { Part } from './mesh'
 import { limitColors } from './palette'
-import { placeOf, swingAngle, VANISH_TICKS } from './play'
+import { GOODBYE_TICKS, placeOf, swingAngle } from './play'
 import type { Player, Spot, World } from './play'
+import { shineOf, sparksAround } from './rarity'
 import { EMPTY, packColor, sampleParts, toCell } from './render'
 import type { Cell, Glyph, Size } from './render'
 
-export type Tag = { label: string; color: string; element: Element | null; size: BuddySize }
+export type Tag = { label: string; color: string; element: Element | null; rarity: Rarity; size: BuddySize }
 export type Egg = { tag: Tag; life: Life; parts: readonly Part[] }
 export type Cast = { world: World; bodies: ReadonlyMap<string, readonly Part[]>; tags: ReadonlyMap<string, Tag>; egg: Egg; eggId: string; selectedId: string; talkingId: string | null }
 export type Area = { id: string; left: number; right: number; top: number; bottom: number; nearness: number }
@@ -20,7 +21,8 @@ type Ground = Size & { horizon: number; rowsPerUnit: number }
 type Overlay = Map<number, Cell>
 type Box = { columns: number; above: number; below: number }
 type Sprite = { columns: number; rows: number; below: number; samples: Int32Array }
-type Actor = Spot & { z: number; sprite: Sprite }
+type Halo = { paint: number; size: number }
+type Actor = Spot & { z: number; sprite: Sprite; halo?: Halo }
 type Cover = Float32Array
 
 export const GROWTH: Record<BuddySize, number> = { tiny: 0.55, small: 0.7, medium: 0.85, large: 1 }
@@ -35,6 +37,7 @@ const SOFT_GAP = 60
 const TAG_PAPER = 0x20301f
 const TAG_INK = 0x14201a
 const POINTER = 0xffffff
+const HALO_RINGS = [[1, 0.22], [0.78, 0.3]] as const
 const MOST_FRESH_PLAYERS = 2
 const LIVELY_FRAMES = 2
 const CALM_FRAMES = 6
@@ -50,7 +53,6 @@ const GRASS_NEAR = 0x5aa04e
 const SUN = 0xffe27a
 const CLOUD = 0xffffff
 const SHADE = 0x143219
-const VOID_RIMS = [0xd48cff, 0x7a3fd0, 0x3a1a70, 0x120624]
 
 const toPaint = (hex: string) => parseInt(hex.slice(1), 16)
 const mixChannel = (a: number, b: number, shift: number, share: number) => ((a >> shift) & 255) + (((b >> shift) & 255) - ((a >> shift) & 255)) * share
@@ -129,10 +131,14 @@ const drawSprite = (unit: number, parts: readonly Part[], place: (part: Part) =>
   return { columns, rows, below, samples: sampleParts(parts, place, { columns, rows, rowsPerUnit: unit, floorRows: below }) }
 }
 
-const pasteSprite = (samples: Int32Array, ground: Ground, { x, y, z, sprite }: Actor, cover?: Cover) => {
+const cornerOf = (ground: Ground, { x, y, z }: Spot & { z: number }, { columns, rows, below }: Sprite) => {
   const { column, row } = project(ground, { x, y }, z)
-  const left = Math.round((column - sprite.columns / 2) * 2)
-  const top = Math.round((row - sprite.rows + sprite.below) * 2)
+
+  return { left: Math.round((column - columns / 2) * 2), top: Math.round((row - rows + below) * 2) }
+}
+
+const pasteSprite = (samples: Int32Array, ground: Ground, { x, y, z, sprite }: Actor, cover?: Cover) => {
+  const { left, top } = cornerOf(ground, { x, y, z }, sprite)
   const width = ground.columns * 2
   const spriteWidth = sprite.columns * 2
   const firstX = Math.max(0, -left)
@@ -190,13 +196,12 @@ const landscapeOf = (ground: Ground, halfWidth: number): Landscape => {
   return landscape
 }
 
-const vanishShare = ({ task }: Player) => (task.kind === 'vanish' ? task.tick / VANISH_TICKS : 0)
+const ashTickOf = ({ task }: Player) => (task.kind === 'vanish' ? task.tick - GOODBYE_TICKS : -Infinity)
+const isLeaving = ({ task }: Player) => task.kind === 'vanish'
 
 const placePlayer = (player: Player, parts: readonly Part[], growth: number, talkingId: string | null) => {
   const situation: Situation = { isWorking: false, isTyping: false, isTalking: player.id === talkingId, pointer: null, stats: player.stats, stride: player.stride }
-  const share = vanishShare(player)
-  const size = growth * (1 - Math.max(0, share - 0.35) / 0.65)
-  const stance = chain(stretch(size, size, size), rollBy(player.roll), yawBy(player.facing + share * share * 14))
+  const stance = chain(stretch(growth, growth, growth), rollBy(player.roll), yawBy(player.facing))
   const place = placeParts(player.life, situation)(parts)
 
   return (part: Part) => chain(stance, place(part))
@@ -208,29 +213,18 @@ const dropShadow = (samples: Int32Array, ground: Ground, spot: Spot, z: number, 
   paintEllipse(samples, ground, column, row, size * 2, size * 0.36, under => mix(under, SHADE, 0.32))
 }
 
-const openVoid = (samples: Int32Array, ground: Ground, player: Player) => {
-  const share = vanishShare(player)
-  const { column, row, scale } = project(ground, player)
-  const size = Math.max(0.01, Math.min(1, share * 4, (1 - share) * 6)) * ground.rowsPerUnit * scale
-  paintEllipse(samples, ground, column, row, size * 1.7, size * 0.5, (_, x, y) => {
-    const swirl = Math.hypot(x, y) + Math.sin(Math.atan2(y, x) * 3 + share * 30) * 0.09
-
-    return VOID_RIMS[Math.min(VOID_RIMS.length - 1, Math.max(0, Math.floor((1 - swirl) * 6)))]!
-  })
-}
-
 const PLAYER_BOX: Box = { columns: 1.7, above: 1.5, below: 0.25 }
 
 type Portrait = { sprite: Sprite; paintedAt: number }
 const portraits = new Map<string, Portrait>()
 let paintings = 0
 
-const isLively = ({ stride, life, task }: Player) => stride > 0 || life.act !== null || task.kind === 'ride' || task.kind === 'vanish'
+const isLively = ({ stride, life, task }: Player) => stride > 0 || life.act !== null || task.kind === 'ride'
 
 const refreshPortraits = ({ world, bodies, tags, talkingId }: Cast, ground: Ground) => {
   paintings += 1
   const ageOf = ({ id }: Player) => paintings - (portraits.get(id)?.paintedAt ?? -Infinity)
-  const isDue = (player: Player) => ageOf(player) >= (isLively(player) ? LIVELY_FRAMES : CALM_FRAMES)
+  const isDue = (player: Player) => ashTickOf(player) < 0 && ageOf(player) >= (isLively(player) ? LIVELY_FRAMES : CALM_FRAMES)
   const stalest = world.players.filter(player => bodies.has(player.id) && isDue(player)).toSorted((a, b) => ageOf(b) - ageOf(a))
 
   stalest.forEach((player, at) => {
@@ -242,7 +236,7 @@ const refreshPortraits = ({ world, bodies, tags, talkingId }: Cast, ground: Grou
   })
 }
 
-const actorsOf = ({ world, egg }: Cast, ground: Ground, sprites: Map<string, Sprite>): Actor[] => {
+const actorsOf = ({ world, egg, tags }: Cast, ground: Ground, sprites: Map<string, Sprite>): Actor[] => {
   const { halfWidth, ball, players, apples } = world
   const recall = (key: string, spot: Spot, parts: readonly Part[], place: (part: Part) => Matrix, box: Box, z = 0): Actor => {
     const sprite = sprites.get(key) ?? drawSprite(unitAt(ground, spot), parts, place, box)
@@ -262,15 +256,49 @@ const actorsOf = ({ world, egg }: Cast, ground: Ground, sprites: Map<string, Spr
   return [
     recall(`seat ${angle}`, placeOf(halfWidth, 'swing'), SWING_SEAT, turnSwing(angle), SWING_BOX),
     recall('nest', nest, NEST, stillLife, { columns: 1.3, above: 0.6, below: 0.25 }),
-    recall(`egg ${egg.tag.element} ${egg.life.act ? egg.life.actTick : 'calm'}`, { x: nest.x, y: nest.y + 0.001 }, egg.parts, part => chain(eggSize, placeEgg(part)), PLAYER_BOX, 0.14),
+    { ...recall(`egg ${egg.tag.element} ${egg.life.act ? egg.life.actTick : 'calm'}`, { x: nest.x, y: nest.y + 0.001 }, egg.parts, part => chain(eggSize, placeEgg(part)), PLAYER_BOX, 0.14), halo: haloOf(egg.tag, EGG_SCALE, world.tick) },
     { x: ball.x, y: ball.y, z: ball.z + BALL_RADIUS, sprite: ballSprite },
     ...apples.filter(({ place }) => place !== 'gone').map(({ x, y, z }): Actor => ({ x, y, z, sprite: appleSprite })),
-    ...players.flatMap(({ id, x, y, z }): Actor[] => {
-      const portrait = portraits.get(id)
+    ...players.flatMap((player): Actor[] => {
+      const sprite = portraits.get(player.id)?.sprite
+      if (!sprite) return []
 
-      return portrait ? [{ x, y, z, sprite: portrait.sprite }] : []
+      const ashTick = ashTickOf(player)
+      const { x, y, z } = player
+
+      const tag = tags.get(player.id)
+      const halo = tag && ashTick <= 0 ? haloOf(tag, GROWTH[tag.size], world.tick) : undefined
+
+      return [{ x, y, z, halo, sprite: ashTick > 0 ? { ...sprite, samples: burnAway(sprite, ashTick) } : sprite }]
     }),
   ]
+}
+
+const haloOf = ({ rarity }: Tag, growth: number, tick: number): Halo | undefined => {
+  const shine = shineOf(rarity)
+
+  return shine ? { paint: toPaint(shine.color), size: growth * (tick % 20 < 10 ? 0.7 : 0.74) } : undefined
+}
+
+const glow = (samples: Int32Array, ground: Ground, { x, y, z, halo }: Actor) => {
+  if (!halo) return
+
+  const { column, row, scale } = project(ground, { x, y }, z + halo.size * 0.62)
+  const unit = halo.size * ground.rowsPerUnit * scale
+  for (const [ring, strength] of HALO_RINGS) paintEllipse(samples, ground, column, row, unit * 2 * ring, unit * ring, under => mix(under, halo.paint, strength))
+}
+
+const blowAshes = (samples: Int32Array, ground: Ground, player: Player) => {
+  const sprite = portraits.get(player.id)?.sprite
+  const ashTick = ashTickOf(player)
+  if (!sprite || ashTick <= 0) return
+
+  const { left, top } = cornerOf(ground, player, sprite)
+  const width = ground.columns * 2
+  scatterAshes(sprite, ashTick, (x, y, paint) => {
+    const [column, row] = [left + x, top + y]
+    if (column >= 0 && column < width && row >= 0 && row < ground.rows * 2) samples[row * width + column] = paint
+  })
 }
 
 const areaOf = (id: string, ground: Ground, spot: Spot, z: number, growth: number): Area => {
@@ -295,26 +323,29 @@ const overlayFor = ({ world, tags, egg, eggId, selectedId }: Cast, areas: readon
   }
   const nameAreas = areas.toSorted((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId) || a.nearness - b.nearness)
 
-  for (const player of world.players.filter(candidate => vanishShare(candidate) === 0)) {
+  for (const player of world.players.filter(candidate => !isLeaving(candidate))) {
     const area = areas.find(({ id }) => id === player.id)
     const isExpressive = player.life.act !== null || player.life.isAsleep
+    if (area) floatGlyphs(sparksAround(shineOf(tags.get(player.id)?.rarity ?? null), player.life.tick), area)
     if (area && isExpressive) floatGlyphs(glyphsOf(player.life, tags.get(player.id)?.element ?? null), area)
   }
+  const nestArea = areas.find(({ id }) => id === eggId)
+  if (nestArea) floatGlyphs(sparksAround(shineOf(egg.tag.rarity), world.tick), nestArea)
   for (const area of nameAreas) {
     const player = world.players.find(({ id }) => id === area.id)
     const tag = area.id === eggId ? egg.tag : tags.get(area.id)
-    if (!tag || (player && vanishShare(player) > 0)) continue
+    if (!tag || (player && isLeaving(player))) continue
 
     const isSelected = area.id === selectedId
     const center = (area.left + area.right) / 2
     write(overlay, ground, ` ${tag.label} `, center, Math.min(ground.rows - 1, Math.round(area.bottom - 0.5)), isSelected ? TAG_INK : toPaint(tag.color), isSelected ? toPaint(tag.color) : TAG_PAPER, at => isSelected || cover[at]! <= area.nearness + 0.002)
     if (isSelected) write(overlay, ground, '▼', center, Math.max(0, Math.round(area.top - 1)), POINTER)
   }
-  for (const player of world.players.filter(candidate => vanishShare(candidate) > 0.3)) {
-    const area = areas.find(({ id }) => id === player.id)
-    const { glyph } = sparkOf('chaos')
-    const drift = vanishShare(player)
-    if (area) floatGlyphs([[0.2, 0.9], [0.75, 0.7], [0.5, 0.5]].map(([x, y]) => ({ text: glyph, color: '#d48cff', x: x! + Math.sin(drift * 20 + y! * 9) * 0.1, y: y! - drift * 0.4 })), area)
+  for (const player of world.players) {
+    if (player.task.kind !== 'vanish' || ashTickOf(player) > 0) continue
+
+    const { left, right, top } = areaOf(player.id, ground, player, player.z, GROWTH[tags.get(player.id)?.size ?? 'large'])
+    write(overlay, ground, ` ${player.task.words} `, (left + right) / 2, Math.max(0, Math.round(top - 1)), TAG_INK, POINTER)
   }
 
   return overlay
@@ -363,12 +394,16 @@ export const renderPark = (cast: Cast, size: Size): Uint32Array => {
 
   dropShadow(samples, ground, world.ball, world.ball.z, 0.17)
   for (const player of world.players) {
-    if (vanishShare(player) > 0) openVoid(samples, ground, player)
-    else dropShadow(samples, ground, player, player.z, 0.42 * GROWTH[cast.tags.get(player.id)?.size ?? 'large'])
+    const solidShare = 1 - Math.max(0, ashTickOf(player)) / ASH_TICKS
+    dropShadow(samples, ground, player, player.z, 0.42 * solidShare * GROWTH[cast.tags.get(player.id)?.size ?? 'large'])
   }
   const cover: Cover = new Float32Array(columns * rows)
   refreshPortraits(cast, ground)
-  for (const actor of actorsOf(cast, ground, scenery.sprites).toSorted((a, b) => a.y - b.y)) pasteSprite(samples, ground, actor, cover)
+  for (const actor of actorsOf(cast, ground, scenery.sprites).toSorted((a, b) => a.y - b.y)) {
+    glow(samples, ground, actor)
+    pasteSprite(samples, ground, actor, cover)
+  }
+  for (const player of world.players) blowAshes(samples, ground, player)
 
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {

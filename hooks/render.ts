@@ -3,7 +3,7 @@ import type { Part } from './mesh'
 
 export type Size = { columns: number; rows: number }
 export type Run = { text: string; color?: string; backgroundColor?: string }
-export type Glyph = { text: string; color: string; x: number; y: number }
+export type Glyph = { text: string; color: string; x: number; y: number; isBehind?: boolean }
 export type View = Size & { rowsPerUnit: number; floorRows: number }
 export type Cell = { text: string; ink: number; paper: number }
 type Fineness = { x: number; y: number }
@@ -271,11 +271,10 @@ export const renderParts = (parts: readonly Part[], place: (part: Part) => Matri
     joinRuns(
       Array.from({ length: columns }, (_, column) => {
         const glyph = glyphs.find(({ x, y }) => Math.round(x * (columns - 1)) === column && Math.round(y * (rows - 1)) === row)
-        if (glyph) return { text: glyph.text, color: glyph.color }
-
         const x = column * 2
         const y = row * 2
         const { text, ink, paper } = toCell(sampleAt(x, y), sampleAt(x + 1, y), sampleAt(x, y + 1), sampleAt(x + 1, y + 1))
+        if (glyph && (!glyph.isBehind || ink === EMPTY)) return { text: glyph.text, color: glyph.color }
 
         return { text, color: toHex(ink), backgroundColor: toHex(paper) }
       }),

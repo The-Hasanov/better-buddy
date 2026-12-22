@@ -2,7 +2,7 @@ import type { Identity } from '../types'
 import { ELEMENTS } from './elements'
 
 export type Bond = { pets: number; turns: number; catches: number; apples: number; lastSeenAt: number }
-export type Occasion = 'hello' | 'return' | 'hatch' | 'done' | 'error' | 'pet' | 'tickle' | 'mention' | 'meet' | 'morning' | 'night' | 'rest' | 'catch' | 'eat'
+export type Occasion = 'hello' | 'return' | 'hatch' | 'done' | 'error' | 'pet' | 'tickle' | 'mention' | 'meet' | 'morning' | 'night' | 'rest' | 'catch' | 'eat' | 'goodbye'
 
 const LONGEST_LINE = 54
 
@@ -20,6 +20,7 @@ const LINES: Record<Occasion, { kind: readonly string[]; cheeky: readonly string
   rest: { kind: ['Stretch with me! You work hard.', 'Drink some water. I wait here.'], cheeky: ['Stand up. Your chair begs you.', 'Blink. Humans must blink.'] },
   catch: { kind: ['I caught it! Again, again!', 'Good throw! Here it comes back.'], cheeky: ['Too easy. Throw it harder.', 'Did you see that? Pure talent.'] },
   eat: { kind: ['Crunchy! Thank you.', 'Sweet! You are the best.'], cheeky: ['Mine. All mine.', 'One apple a day keeps the bugs away.'] },
+  goodbye: { kind: ['Goodbye! Thank you for all.', 'Bye! It was a good time.'], cheeky: ['Bye! You will miss me.', 'Goodbye! I keep the snacks.'] },
   mention: { kind: ['You said my name!', 'I am listening!'], cheeky: ['Yes? I was busy.', 'That is me!'] },
 }
 

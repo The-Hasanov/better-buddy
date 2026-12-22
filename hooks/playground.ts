@@ -1,4 +1,4 @@
-import type { Cue, Element, PackedModel, Stats } from '../types'
+import type { Cue, Element, PackedModel, Rarity, Stats } from '../types'
 import { eggLife, newborn } from './behavior'
 import { toBase64 } from './export'
 import { buildEgg, unpackModel } from './mesh'
@@ -12,9 +12,9 @@ import type { Size } from './render'
 export type Playground = {
   area: Size
   guests: (Tag & { id: string; stats: Stats; model: PackedModel })[]
-  egg: { id: string; label: string; color: string; element: Element | null; isReady: boolean }
+  egg: { id: string; label: string; color: string; element: Element | null; rarity: Rarity; isReady: boolean }
   selectedId: string
-  leavingId: string | null
+  leaving: { id: string; words: string } | null
   isTalking: boolean
   cue: Cue | null
 }
@@ -38,25 +38,25 @@ const eggPartsOf = (element: Element | null) => {
   return parts
 }
 
-const gather = ({ guests, area, leavingId, cue, selectedId }: Playground): World => {
-  for (const { id, model, label, color, element, size } of guests) {
-    tags.set(id, { label, color, element, size })
+const gather = ({ guests, area, leaving, cue, selectedId }: Playground): World => {
+  for (const { id, model, label, color, element, rarity, size } of guests) {
+    tags.set(id, { label, color, element, rarity, size })
     if (!bodies.has(id)) bodies.set(id, unpackModel(model))
   }
   const halfWidth = halfWidthOf(area, guests.length)
   const before = world ?? openPlayground(halfWidth)
-  const gathered = welcomeGuests(leavingId ? sendToVoid(before, leavingId) : before, guests, halfWidth, Math.random)
+  const gathered = welcomeGuests(leaving ? sendToVoid(before, leaving.id, leaving.words) : before, guests, halfWidth, Math.random)
   const isNewCue = cue !== null && cue.id !== cueId
   cueId = cue?.id ?? null
 
   return isNewCue ? cuePlayer(gathered, selectedId, cue.act) : gathered
 }
 
-const castOf = (now: World, { egg: { id, label, color, element }, selectedId, isTalking }: Playground): Cast => ({
+const castOf = (now: World, { egg: { id, label, color, element, rarity }, selectedId, isTalking }: Playground): Cast => ({
   world: now,
   bodies,
   tags,
-  egg: { tag: { label, color, element, size: 'large' }, life: egg, parts: eggPartsOf(element) },
+  egg: { tag: { label, color, element, rarity, size: 'large' }, life: egg, parts: eggPartsOf(element) },
   eggId: id,
   selectedId,
   talkingId: isTalking ? selectedId : null,
