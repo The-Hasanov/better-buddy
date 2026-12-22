@@ -1,0 +1,19 @@
+{
+  "name": "better-buddy",
+  "version": "0.1.0",
+  "description": "A living 3D pet beside your Claude Code prompt: random creature, random personality, its own voice.",
+  "author": { "name": "Hikmat", "url": "https://github.com/The-Hasanov" },
+  "homepage": "https://github.com/The-Hasanov/better-buddy",
+  "repository": "https://github.com/The-Hasanov/better-buddy",
+  "license": "MIT",
+  "keywords": ["buddy", "pet", "3d", "terminal"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "voice": {
+      "type": "boolean",
+      "title": "Own voice",
+      "description": "Let a small Claude model write what your buddy says. It gets short parts of your last prompt and of Claude's reply. When this is off, your buddy uses fixed lines and sends nothing.",
+      "default": true
+    }
+  }
+}

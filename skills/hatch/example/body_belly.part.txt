@@ -1,0 +1,14 @@
+partdown 2
+part "Belly" {
+  material "PLA"
+  color "#ffe08a"
+  made by print
+  or made by print(process: "SLS"), material "PA12"
+
+  // The belly bulges out of the front of the body.
+  shape = sculpt([
+    ball([0, -4.6, 14.5], d: [23, 21, 23]),
+    ball([0, -2.5, 22], d: [15, 16, 15], blend: 6)
+  ], blend: 4, detail: 0.8)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

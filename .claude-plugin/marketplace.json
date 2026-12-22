@@ -1,0 +1,6 @@
+{
+  "name": "better-buddy",
+  "description": "Better Buddy: a living 3D pet for Claude Code.",
+  "owner": { "name": "Hikmat" },
+  "plugins": [{ "name": "better-buddy", "source": "./", "description": "A living 3D pet beside your Claude Code prompt." }]
+}

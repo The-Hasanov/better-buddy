@@ -1,0 +1,14 @@
+partdown 2
+part "Blush" {
+  material "PLA"
+  color "#ff9db5"
+  made by print
+  or made by print(process: "SLS"), material "PA12"
+  param side: count = 1 in -1..1 "Left is 1, right is -1"
+
+  // A rosy cheek.
+  shape = sculpt([
+    ball([15 * side, -11.6, 36], d: [8, 6, 5.5])
+  ], blend: 4, detail: 0.5)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

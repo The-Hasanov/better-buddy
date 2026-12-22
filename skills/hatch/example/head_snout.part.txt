@@ -1,0 +1,13 @@
+partdown 2
+part "Snout" {
+  material "PLA"
+  color "#ffe08a"
+  made by print
+  or made by print(process: "SLS"), material "PA12"
+
+  // A short, soft snout.
+  shape = sculpt([
+    ball([0, -15, 35.3], d: [19, 14, 11.5])
+  ], blend: 4, detail: 0.5)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

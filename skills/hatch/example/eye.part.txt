@@ -1,0 +1,14 @@
+partdown 2
+part "Eye" {
+  material "PLA"
+  color "#2b2145"
+  made by print
+  or made by print(process: "SLS"), material "PA12"
+  param side: count = 1 in -1..1 "Left is 1, right is -1"
+
+  // A very large, dark eye on the front of the head.
+  shape = sculpt([
+    ball([10 * side, -14.6, 43.6], d: [9.5, 7, 11.5])
+  ], blend: 4, detail: 0.4)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

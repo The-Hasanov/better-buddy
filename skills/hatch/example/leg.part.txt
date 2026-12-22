@@ -1,0 +1,15 @@
+partdown 2
+part "Leg" {
+  material "PLA"
+  color "#2fc9a8"
+  made by print
+  or made by print(process: "SLS"), material "PA12"
+  param side: count = 1 in -1..1 "Left is 1, right is -1"
+
+  // A stubby leg with a big foot.
+  shape = sculpt([
+    ball([11 * side, -4, 8.2], d: [14, 16, 15]),
+    ball([12 * side, -10, 4.9], d: [12.5, 15, 8.4], blend: 4)
+  ], blend: 4, detail: 0.8)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}
