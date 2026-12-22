@@ -89,6 +89,8 @@ const chooseFidget = (life: Life, { stats, isTalking }: Situation) => {
 
 const ticksUntilSleep = ({ energy }: Stats) => 1_500 + energy * 30
 
+export const TICKS_PER_DRAWING_AWAY = 3
+
 export const ticksPerDrawing = ({ act, isAsleep }: Life, { pointer, isTalking }: Situation) => {
   if (act !== null || pointer !== null || isTalking) return 1
 

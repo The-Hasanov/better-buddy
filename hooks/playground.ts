@@ -14,7 +14,6 @@ export type Playground = {
   guests: (Tag & { id: string; stats: Stats; model: PackedModel })[]
   egg: { id: string; label: string; color: string; element: Element | null; rarity: Rarity; isReady: boolean }
   selectedId: string
-  leaving: { id: string; words: string } | null
   isTalking: boolean
   cue: Cue | null
 }
@@ -38,14 +37,13 @@ export const eggPartsOf = (element: Element | null) => {
   return parts
 }
 
-const gather = ({ guests, area, leaving, cue, selectedId }: Playground): World => {
+const gather = ({ guests, area, cue, selectedId }: Playground): World => {
   for (const { id, model, label, color, element, rarity, size } of guests) {
     tags.set(id, { label, color, element, rarity, size })
     if (!bodies.has(id)) bodies.set(id, unpackModel(model))
   }
   const halfWidth = halfWidthOf(area, guests.length)
-  const before = world ?? openPlayground(halfWidth)
-  const gathered = welcomeGuests(leaving ? sendToVoid(before, leaving.id, leaving.words) : before, guests, halfWidth, Math.random)
+  const gathered = welcomeGuests(world ?? openPlayground(halfWidth), guests, halfWidth, Math.random)
   const isNewCue = cue !== null && cue.id !== cueId
   cueId = cue?.id ?? null
 
@@ -84,6 +82,10 @@ export const throwToSelected = (playground: Playground) => {
   const now = gather(playground)
   const target = now.players.find(({ id }) => id === playground.selectedId)
   world = target ? throwBall(now, target, ({ id }) => id === target.id) : now
+}
+
+export const startGoodbye = (playground: Playground, buddyId: string, words: string) => {
+  world = sendToVoid(gather(playground), buddyId, words)
 }
 
 export const clickPlayground = (playground: Playground, column: number, row: number): Click | null => {

@@ -6,10 +6,10 @@ import { banishBuddy, exportBuddy, readAllBuddies, readCurrentBuddy, readEggIden
 import type { Buddy } from './home'
 import type { PadMessage } from './pad'
 import type { PetProps } from './pet'
-import { clickPlayground, eggPartsOf, paintPlayground, playOnce, throwToSelected } from './playground'
+import { clickPlayground, eggPartsOf, paintPlayground, playOnce, startGoodbye, throwToSelected } from './playground'
 import type { Playground } from './playground'
 import type { PlayNews } from './play'
-import { FRAME_MS, newborn, placeParts, startAct } from './behavior'
+import { FRAME_MS, newborn, placeParts, startAct, TICKS_PER_DRAWING_AWAY } from './behavior'
 import { RARITY_COLORS, shineOf, sparksAround } from './rarity'
 import { renderParts } from './render'
 import type { Size } from './render'
@@ -46,6 +46,9 @@ const ACTION_LINES = 2
 const BRIEF_LINES = 3
 const EVERYBODY_HERE = { isAway: false, isMotionReduced: false }
 const CARD_COLUMNS = 42
+const CARD_PADDING = 2
+const LONGEST_CARD_ROWS = 20
+const PORTRAIT_ROWS = 14
 const FEWEST_COLUMNS_WITH_CARD = 110
 const LARGEST_PLAYGROUND: Size = { columns: 220, rows: 66 }
 const SMALLEST_ROWS = 8
@@ -92,6 +95,7 @@ let playTimer: Timer | undefined
 let playground: Playground | null = null
 let isDrawing = false
 let nextFrameAt = 0
+let undrawnTicks = 0
 let viewer = EVERYBODY_HERE
 const models = new Map<string, PackedModel>()
 
@@ -409,7 +413,7 @@ const tellForMoment = async ($: EngineInterface, news: string) => {
 }
 
 const playNextFrame = async ($: EngineInterface) => {
-  if (!playground || viewer.isAway || isDrawing) return
+  if (!playground || isDrawing) return
 
   isDrawing = true
   await drawFrameAfterRest($, playground).finally(() => {
@@ -422,6 +426,10 @@ const drawFrameAfterRest = async ($: EngineInterface, park: Playground) => {
   if (startedAt < nextFrameAt) return
 
   for (const news of playOnce(park, viewer.isMotionReduced)) void tellPlayNews($, news)
+  undrawnTicks += 1
+  if (undrawnTicks < (viewer.isAway ? TICKS_PER_DRAWING_AWAY : 1)) return
+
+  undrawnTicks = 0
   await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(park), ...park.area })
   const finishedAt = await $.clock.now()
   nextFrameAt = finishedAt + (finishedAt - startedAt) * REST_PER_WORK
@@ -565,10 +573,11 @@ const sendSelectedToVoid = async ($: EngineInterface) => {
 const sayGoodbye = async ($: EngineInterface, identity: Identity) => {
   const { id, name } = identity
   const words = pickLine('goodbye', identity) ?? 'Goodbye!'
+  if (playground) startGoodbye(playground, id, words)
   await forgetBuddy($, id)
   models.delete(id)
   const nextId = await followDeletedBuddy($)
-  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, buddyId: nextId, leaving: { id, words }, news: `Goodbye, ${name}.` })
+  await update($, stageAtom, (stage): Stage | null => stage && { ...stage, buddyId: nextId, news: `Goodbye, ${name}.` })
 }
 
 const changeSize = async ($: EngineInterface) => {
@@ -1081,11 +1090,11 @@ export const register: Register = (on, options) => {
       }),
       egg: { id: EGG_ID, label: eggLabelOf(egg, isEggReady), color: EGG_COLOR, element: egg?.element ?? null, rarity: isEggReady ? egg.rarity : 'common', isReady: isEggReady },
       selectedId: stage.buddyId,
-      leaving: stage.leaving ?? null,
       isTalking: speech !== null,
       cue: await read($, cueAtom),
     }
     playground = Raster ? park : null
+    const portraitSize = Raster && pickSize(PORTRAIT_ROWS, area.rows - LONGEST_CARD_ROWS, CARD_COLUMNS - CARD_PADDING)
 
     return (
       <Box flexDirection="column" width={columns} height={rows}>
@@ -1109,7 +1118,12 @@ export const register: Register = (on, options) => {
             </Box>
           )}
           {hasCard && (
-            <Box flexDirection="column" width={CARD_COLUMNS} paddingLeft={2}>
+            <Box flexDirection="column" width={CARD_COLUMNS} paddingLeft={CARD_PADDING}>
+              {portraitSize && (
+                <Box justifyContent="center" flexShrink={0}>
+                  <Client key={`portrait-${stage.buddyId}`} module="./pet.tsx" props={{ ...props, size: portraitSize }} width={portraitSize.columns} height={portraitSize.rows} />
+                </Box>
+              )}
               <Text color={color} bold>
                 {title}
               </Text>

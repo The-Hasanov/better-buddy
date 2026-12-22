@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { Cue, Element, PackedModel, Rarity, Stats } from '../types'
-import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, ticksPerDrawing } from './behavior'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, ticksPerDrawing } from './behavior'
 import type { Life, Situation } from './behavior'
 import { hatchScene } from './hatching'
 import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
@@ -104,7 +104,7 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
         return
       }
 
-      const isResting = !surface.isWindowFocused || (surface.isMotionReduced && body.life.act === null)
+      const isResting = surface.isMotionReduced && body.life.act === null
       if (isResting) return
 
       for (let tick = 0; tick < ticks; tick += 1) {
@@ -113,7 +113,8 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
         if (body.life.act === 'crack' && body.life.actTick === ACT_TICKS.crack - 1) surface.post({ isSceneOver: true })
       }
       body.undrawnTicks += ticks
-      if (body.undrawnTicks < ticksPerDrawing(body.life, body.situation)) return
+      const fewestTicks = surface.isWindowFocused ? 1 : TICKS_PER_DRAWING_AWAY
+      if (body.undrawnTicks < Math.max(fewestTicks, ticksPerDrawing(body.life, body.situation))) return
 
       body.undrawnTicks = 0
       surface.setState({ body })

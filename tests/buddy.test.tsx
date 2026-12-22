@@ -59,13 +59,14 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const opened: { id: string; placement?: string }[] = []
   const blits: string[] = []
   const stored = new Map<string, unknown>()
-  const disk = { isLocked: false }
+  const disk = { isLocked: false, beforeRead: Promise.resolve(), onForget: () => {} }
   on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
   on('store.set', (_, e) => {
     stored.set(e.key, e.value)
     return { value: undefined } as never
   })
   on('store.delete', (_, e) => {
+    disk.onForget()
     stored.delete(e.key)
     return { value: undefined } as never
   })
@@ -74,7 +75,10 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const nameOf = (path: string) => path.replace(/^.*better-buddy\//, '')
 
   on('fs.stat', (_, e) => (nameOf(e.path) in files ? { value: { kind: 'file', size: 1, mtimeMs: 0, version: '1' } } : { deny: 'missing' }) as never)
-  on('fs.read', (_, e) => ({ value: files[nameOf(e.path)] }) as never)
+  on('fs.read', async (_, e) => {
+    await disk.beforeRead
+    return { value: files[nameOf(e.path)] } as never
+  })
   on('fs.write', (_, e) => {
     const { base64 } = e as { base64?: string }
     files[nameOf(e.path)] = base64 ?? String((e as { text?: string; content?: string }).text ?? (e as { content?: string }).content)
@@ -442,20 +446,38 @@ test('a visitor that goes to the void does not come back or leave a friendship',
   await pane.unmount()
 })
 
-test('the playground moves again after the user closed it from another window', async ($, on) => {
+test('the playground draws less often without the window focus, and at full speed after it opens again', async ($, on) => {
   const { clock, blits } = setUp(on, withPip())
   const pane = await openPlaygroundPane($, clock)
   await pane.post({ viewer: { isAway: true, isMotionReduced: false } }, { in: 'pad' })
   await settle(clock)
   blits.length = 0
   await clock.advance(1_000)
-  expect(blits.length).toBe(0)
+  expect(blits.length >= 3 && blits.length <= 5).toBe(true)
+  expect(new Set(blits).size > 1).toBe(true)
+  blits.length = 0
 
   await pane.unmount()
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
   await clock.advance(400)
   expect(blits.length > 2).toBe(true)
+})
+
+test('the buddy beside the prompt keeps moving without the window focus', async ($, on) => {
+  const { clock } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(CELL)
+  await ui.advance(200)
+  await ui.setWindowFocused(false)
+  const pictures = new Set<string>()
+  for (let step = 0; step < 10; step += 1) {
+    await ui.advance(300)
+    pictures.add(JSON.stringify(await ui.findAll({ type: 'Text', in: 'pet' })))
+  }
+  expect(pictures.size > 5).toBe(true)
+  await ui.unmount()
 })
 
 test('key combinations do nothing on the playground', async ($, on) => {
@@ -477,6 +499,30 @@ test('a narrow terminal still shows the stats and the plan limits', async ($, on
   await settle(clock)
   expect(await narrow.find({ type: 'Text', text: /plan limits/ })).toBeDefined()
   await narrow.unmount()
+})
+
+test('the card shows the selected buddy above its stats when the terminal has room', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  const portraitRowsOf = async (id: string) => (await pane.findAll({ type: 'Text', in: `portrait-${id}` })).filter(({ props }) => (props as { wrap?: string }).wrap === 'truncate').length
+  await pane.advance(300)
+  await settle(clock)
+  await pane.advance(300)
+  expect(await portraitRowsOf(MOCHI.id)).toBe(14)
+
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  await pane.advance(300)
+  await settle(clock)
+  await pane.advance(300)
+  expect(await portraitRowsOf(PIP.id)).toBe(14)
+  expect(await pane.find({ key: `portrait-${MOCHI.id}` })).toBeUndefined()
+  await pane.unmount()
+
+  const short = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 29, contentRows: 29 } } } as unknown as typeof CELL)
+  expect(await short.find({ key: `portrait-${PIP.id}` })).toBeUndefined()
+  expect(await short.find({ type: 'Text', text: /Energy/ })).toBeDefined()
+  await short.unmount()
 })
 
 test('a click on a tiny playground does not throw the ball to nowhere', () => {
@@ -676,6 +722,29 @@ test('a buddy says goodbye on the playground before it leaves', async ($, on) =>
   }
   expect(await wordsOnPlayground(pane)).toMatch(/Goodbye!|Bye!/)
   expect(await pane.find({ type: 'Text', text: /^Goodbye, Pip\.$/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a screen update during the goodbye does not skip the void animation', async ($, on) => {
+  const { clock, disk } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await clock.advance(7_900)
+  expect(await pane.find({ type: 'Text', text: /^“.+”$/ })).toBeDefined()
+  await pane.key({ key: 'v', in: 'pad' })
+  await settle(clock)
+
+  let finishReading = () => {}
+  disk.onForget = () => {
+    disk.beforeRead = new Promise(resolve => (finishReading = resolve))
+  }
+  await pane.key({ key: 'y', in: 'pad' })
+  await settle(clock)
+  await clock.advance(200)
+  expect(await pane.find({ type: 'Text', text: /^“.+”$/ })).toBeUndefined()
+  finishReading()
+  await settle(clock)
+
+  expect(await wordsOnPlayground(pane)).toMatch(/Goodbye!|Bye!/)
   await pane.unmount()
 })
 
