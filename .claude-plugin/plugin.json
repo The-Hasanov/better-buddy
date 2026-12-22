@@ -1,12 +1,12 @@
 {
   "name": "better-buddy",
   "version": "0.5.0",
-  "description": "A living 3D pet beside your Claude Code prompt: random creature, random personality, its own voice.",
+  "description": "A 3D virtual pet for Claude Code. Hatch a terminal buddy with its own creature, personality and voice.",
   "author": { "name": "Hikmat", "url": "https://github.com/The-Hasanov" },
   "homepage": "https://github.com/The-Hasanov/better-buddy",
   "repository": "https://github.com/The-Hasanov/better-buddy",
   "license": "MIT",
-  "keywords": ["buddy", "pet", "3d", "terminal"],
+  "keywords": ["claude-code", "claude-code-plugin", "buddy", "pet", "virtual-pet", "terminal-pet", "tamagotchi", "companion", "3d", "terminal"],
   "types": "./types/index.d.ts",
   "userConfig": {
     "voice": {

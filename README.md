@@ -1,10 +1,10 @@
-# Better Buddy
+# Better Buddy: a 3D virtual pet for Claude Code
 
-A living 3D pet beside your Claude Code prompt.
+Better Buddy is a Claude Code plugin that puts a living 3D pet beside your terminal prompt. Hatch an egg, get a random creature, and let it keep you company while you code.
 
-![A legendary kappa comes out of a water egg. Then five buddies play on the playground with a ball, a slide, a swing and an apple](docs/buddy.gif)
+![Better Buddy, a 3D terminal pet for Claude Code. A legendary kappa comes out of a water egg. Then five buddies play on the playground with a ball, a slide, a swing and an apple](docs/buddy.gif)
 
-## Install
+## Install the Claude Code plugin
 
 ```
 /plugin install better-buddy --marketplace The-Hasanov/better-buddy
