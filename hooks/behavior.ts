@@ -23,6 +23,9 @@ export type Life = {
 export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number; isOnPlayground?: boolean }
 
 export const FRAME_MS = 100
+const MOST_LATE_TICKS = 4
+
+export const ticksIn = (elapsedMs: number) => Math.max(1, Math.min(MOST_LATE_TICKS, Math.round(elapsedMs / FRAME_MS)))
 
 export const REVEAL_TICK = 38
 
@@ -105,6 +108,7 @@ const chooseFidget = (life: Life, { stats, isTalking, isOnPlayground = false }: 
 const ticksUntilSleep = ({ energy }: Stats) => 1_500 + energy * 30
 
 export const TICKS_PER_DRAWING_AWAY = 3
+export const TICKS_PER_DRAWING_SLOW = 10
 
 export const ticksPerDrawing = ({ act, isAsleep }: Life, { pointer, isTalking }: Situation) => {
   if (act !== null || pointer !== null || isTalking) return 1

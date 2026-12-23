@@ -9,7 +9,7 @@ import type { PetProps } from './pet'
 import { clickPlayground, eggPartsOf, paintPlayground, playOnce, startGoodbye, throwToSelected } from './playground'
 import type { Playground } from './playground'
 import type { PlayNews } from './play'
-import { FRAME_MS, newborn, placeParts, startAct, TICKS_PER_DRAWING_AWAY } from './behavior'
+import { FRAME_MS, newborn, placeParts, startAct, TICKS_PER_DRAWING_AWAY, ticksIn } from './behavior'
 import { RARITY_COLORS, shineOf, sparksAround } from './rarity'
 import { renderParts } from './render'
 import type { Size } from './render'
@@ -35,6 +35,8 @@ const SIZES = Object.keys(SIZE_ROWS) as BuddySize[]
 const READY_EGG_ROWS = 9
 const EGG_FRAME_MS = 300
 const REST_PER_WORK = 0.5
+const SLOW_PICTURE_MS = 35
+const NEWEST_PICTURE_SHARE = 0.2
 const EGG_WOBBLE_FRAMES = 6
 const GUEST_ROWS = 8
 const GUEST_GAP = 1
@@ -84,6 +86,7 @@ const visitAtom = atom({ plugin: 'better-buddy', key: 'visit' } as const, null a
 const eggTickAtom = atom({ plugin: 'better-buddy', key: 'eggTick' } as const, 0)
 const neighborAtom = atom({ plugin: 'better-buddy', key: 'hasNeighbor' } as const, false)
 const hiddenAtom = atom({ plugin: 'better-buddy', key: 'isHidden' } as const, false)
+const slowAtom = atom({ plugin: 'better-buddy', key: 'isSlow' } as const, false)
 const buddiesAtom = atom({ plugin: 'better-buddy', key: 'buddies' } as const, [] as Identity[])
 
 let hasVoice = true
@@ -100,6 +103,9 @@ let playTimer: Timer | undefined
 let playground: Playground | null = null
 let isDrawing = false
 let nextFrameAt = 0
+let lastPlayedAt = 0
+let usualPictureMs = 0
+let awakeSessionId: string | null = null
 let undrawnTicks = 0
 let viewer = EVERYBODY_HERE
 const models = new Map<string, PackedModel>()
@@ -332,6 +338,14 @@ const wakeUp = async ($: EngineInterface) => {
   await loadBuddies($)
 }
 
+const wakeUpOncePerSession = async ($: EngineInterface) => {
+  const sessionId = await $.session.id()
+  if (sessionId === awakeSessionId) return
+
+  awakeSessionId = sessionId
+  await wakeUp($)
+}
+
 const layEgg = async ($: EngineInterface) => {
   await writeEgg($, rollIdentity(Math.random, await $.clock.now()))
   await update($, speechAtom, () => null)
@@ -432,20 +446,28 @@ const drawFrameAfterRest = async ($: EngineInterface, park: Playground) => {
   const startedAt = await $.clock.now()
   if (startedAt < nextFrameAt) return
 
-  for (const news of playOnce(park, viewer.isMotionReduced)) void tellPlayNews($, news)
-  undrawnTicks += 1
+  const ticks = ticksIn(startedAt - lastPlayedAt)
+  lastPlayedAt = startedAt
+  for (let tick = 0; tick < ticks; tick += 1) {
+    for (const news of playOnce(park, viewer.isMotionReduced)) void tellPlayNews($, news)
+  }
+  undrawnTicks += ticks
   if (undrawnTicks < (viewer.isAway ? TICKS_PER_DRAWING_AWAY : 1)) return
 
   undrawnTicks = 0
   await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(park), ...park.area })
   const finishedAt = await $.clock.now()
-  nextFrameAt = finishedAt + (finishedAt - startedAt) * REST_PER_WORK
+  const pictureMs = finishedAt - startedAt
+  nextFrameAt = finishedAt + pictureMs * REST_PER_WORK
+  usualPictureMs += (pictureMs - usualPictureMs) * NEWEST_PICTURE_SHARE
+  if (usualPictureMs > SLOW_PICTURE_MS && !(await read($, slowAtom))) await update($, slowAtom, () => true)
 }
 
 const startPlaying = ($: EngineInterface) => {
   viewer = EVERYBODY_HERE
   isDrawing = false
   nextFrameAt = 0
+  lastPlayedAt = 0
   playTimer?.cancel()
   playTimer = $.clock.every(FRAME_MS, () => {
     void playNextFrame($)
@@ -857,8 +879,8 @@ const drawReadyEgg = ({ element, stats, rarity }: Identity, tick: number) => {
   return renderParts(parts, place(parts), sparksAround(shineOf(rarity), tick * 3), sizeWithin(READY_EGG_ROWS, Infinity))
 }
 
-const STILL: Pick<PetProps, 'rarity' | 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'isPaused' | 'friendSide'> = {
-  rarity: null, cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, isPaused: false, friendSide: null,
+const STILL: Pick<PetProps, 'rarity' | 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'isPaused' | 'isSlow' | 'friendSide'> = {
+  rarity: null, cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, isPaused: false, isSlow: false, friendSide: null,
 }
 
 export const register: Register = (on, options) => {
@@ -870,7 +892,13 @@ export const register: Register = (on, options) => {
       description: 'See your 3D buddies, select one, or get a new egg',
       argumentHint: '[hide | show | bigger | smaller | tiny | small | medium | large]',
     })
-    void wakeUp($)
+    void wakeUpOncePerSession($)
+
+    return next(e)
+  })
+
+  on('classic.SessionStart', ($, e, next) => {
+    void wakeUpOncePerSession($)
 
     return next(e)
   })
@@ -1185,6 +1213,7 @@ export const register: Register = (on, options) => {
       cue: await read($, cueAtom),
     }
     playground = Raster ? park : null
+    const isSlow = await read($, slowAtom)
     const portraitSize = Raster && pickSize(PORTRAIT_ROWS, area.rows - LONGEST_CARD_ROWS, CARD_COLUMNS - CARD_PADDING)
 
     return (
@@ -1212,7 +1241,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="column" width={CARD_COLUMNS} paddingLeft={CARD_PADDING}>
               {portraitSize && (
                 <Box justifyContent="center" flexShrink={0}>
-                  <Client key={`portrait-${stage.buddyId}`} module="./pet.tsx" props={{ ...props, size: portraitSize }} width={portraitSize.columns} height={portraitSize.rows} />
+                  <Client key={`portrait-${stage.buddyId}`} module="./pet.tsx" props={{ ...props, size: portraitSize, isSlow }} width={portraitSize.columns} height={portraitSize.rows} />
                 </Box>
               )}
               <Text color={color} bold>

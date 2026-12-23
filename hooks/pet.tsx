@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { Cue, Element, PackedModel, Rarity, Stats } from '../types'
-import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, ticksPerDrawing } from './behavior'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, TICKS_PER_DRAWING_SLOW, ticksIn, ticksPerDrawing } from './behavior'
 import type { Life, Situation } from './behavior'
 import { hatchScene } from './hatching'
 import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
@@ -24,6 +24,7 @@ export type PetProps = {
   isEggReady: boolean
   isCracking: boolean
   isPaused: boolean
+  isSlow: boolean
   friendSide: 'left' | 'right' | null
   tap: Tap
   stats: Stats
@@ -35,7 +36,6 @@ type Frame = { body: Body }
 
 const TICKLE_CLICKS = 4
 const MODEL_REQUEST_TICKS = 10
-const MOST_LATE_TICKS = 4
 const TICKLE_TICKS = 25
 
 const unpacked = new Map<string, Part[]>()
@@ -93,8 +93,7 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
 
   if (surface.state === undefined) {
     surface.every(FRAME_MS, () => {
-      const lateTicks = Math.round((Date.now() - body.lastFrameAt) / FRAME_MS)
-      const ticks = Math.max(1, Math.min(MOST_LATE_TICKS, lateTicks))
+      const ticks = ticksIn(Date.now() - body.lastFrameAt)
       body.lastFrameAt = Date.now()
       if (body.props.isPaused) return
 
@@ -113,7 +112,7 @@ const Pet: ClientModule<PetProps, Frame> = (props, surface) => {
         if (body.life.act === 'crack' && body.life.actTick === ACT_TICKS.crack - 1) surface.post({ isSceneOver: true })
       }
       body.undrawnTicks += ticks
-      const fewestTicks = surface.isWindowFocused ? 1 : TICKS_PER_DRAWING_AWAY
+      const fewestTicks = body.props.isSlow ? TICKS_PER_DRAWING_SLOW : surface.isWindowFocused ? 1 : TICKS_PER_DRAWING_AWAY
       if (body.undrawnTicks < Math.max(fewestTicks, ticksPerDrawing(body.life, body.situation))) return
 
       body.undrawnTicks = 0

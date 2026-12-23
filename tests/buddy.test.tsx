@@ -61,6 +61,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const blits: string[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, beforeRead: Promise.resolve(), onForget: () => {} }
+  const terminal = { sessionId: 'session-1', blitMs: 0 }
   on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
   on('store.set', (_, e) => {
     stored.set(e.key, e.value)
@@ -90,6 +91,8 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     delete files[nameOf(e.path)]
     return { value: {} } as never
   })
+  on('session.id', () => ({ value: terminal.sessionId }) as never)
+  on('classic.SessionStart', () => ({}))
   on('session.redact', (_, e) => ({ value: e.text }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'better-buddy' } }))
@@ -113,8 +116,9 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     opened.push(e)
     return { value: { isPlaced: true } } as never
   })
-  on('ui.blit', (_, e) => {
+  on('ui.blit', async (_, e) => {
     blits.push((e as { cells: string }).cells)
+    if (terminal.blitMs > 0) await clock.sleep(terminal.blitMs)
     return { value: {} } as never
   })
   on('ui.focus', { plugin: '*' }, () => ({ value: {} }) as never)
@@ -129,7 +133,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: undefined } as never
   })
 
-  return { clock, asked, submitted, spawned, toasts, opened, files, blits, stored, disk }
+  return { clock, asked, submitted, spawned, toasts, opened, files, blits, stored, disk, terminal }
 }
 
 const begin = { cwd: '/', surface: 'terminal', isInteractive: true } as const
@@ -148,6 +152,25 @@ test('a hatched buddy greets the user and shows its name', async ($, on) => {
 
   expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
   expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
+  await ui.unmount()
+})
+
+test('the buddy wakes again after /clear, but one time only in each session', async ($, on) => {
+  const { clock, terminal, files } = setUp(on, {})
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(CELL)
+  Object.assign(files, hatched())
+
+  await $.classic.SessionStart({ source: 'compact' })
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeUndefined()
+
+  terminal.sessionId = 'session-2'
+  await $.classic.SessionStart({ source: 'clear' })
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -897,6 +920,32 @@ test('the ball key makes the selected buddy catch, and the card counts it', asyn
   await clock.advance(9_000)
   await settle(clock)
   expect(await pane.find({ type: 'Text', text: /caught the ball/ })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a slow terminal gets fewer pictures, and the playground keeps its speed', async ($, on) => {
+  const { clock, terminal, blits } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  const portrait = async () => JSON.stringify(await pane.findAll({ type: 'Text', in: `portrait-${MOCHI.id}` }))
+  const countPortraits = async () => {
+    const pictures = new Set<string>()
+    for (let step = 0; step < 20; step += 1) {
+      await pane.advance(100)
+      pictures.add(await portrait())
+    }
+
+    return pictures.size
+  }
+  const usualPortraits = await countPortraits()
+
+  terminal.blitMs = 250
+  blits.length = 0
+  await pane.key({ key: 'b', in: 'pad' })
+  await clock.advance(4_000)
+  await settle(clock)
+  expect(blits.length <= 12).toBe(true)
+  expect(await pane.find({ type: 'Text', text: /Catches: 1$/ })).toBeDefined()
+  expect((await countPortraits()) < usualPortraits / 2).toBe(true)
   await pane.unmount()
 })
 

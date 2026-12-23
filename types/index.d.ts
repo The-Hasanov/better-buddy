@@ -43,6 +43,7 @@ declare module 'claude-code' {
       eggTick: number
       hasNeighbor: boolean
       isHidden: boolean
+      isSlow: boolean
     }
   }
 }
