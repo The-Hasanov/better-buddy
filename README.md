@@ -14,6 +14,8 @@ Then run `/better-buddy` to get your first egg. It takes some minutes, and later
 
 ## Your buddy
 
+![A 3D baby dragon stands beside the Claude Code prompt. It says hello, is happy when Claude finishes a haiku, and answers when the user writes its name](docs/beside-prompt.gif)
+
 - **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality.
 - **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
 - **It talks.** Write its name in a prompt, and it answers.
