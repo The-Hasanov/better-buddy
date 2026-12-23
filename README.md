@@ -4,6 +4,8 @@ Better Buddy is a Claude Code plugin that puts a living 3D pet beside your termi
 
 ![A 3D baby dragon stands beside the Claude Code prompt. It says hello, is happy when Claude finishes a haiku, and answers when the user writes its name](docs/beside-prompt.gif)
 
+Each buddy comes out of an egg. Run `/better-buddy` to open the playground, where all your buddies play together:
+
 ![Better Buddy, a 3D terminal pet for Claude Code. A legendary bunny comes out of an ice egg. Then a bunny, a panda, a dragon and a kappa play on the playground with a ball, a slide, a swing and an apple](docs/buddy.gif)
 
 ## Install the Claude Code plugin
