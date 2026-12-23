@@ -2,6 +2,8 @@
 
 Better Buddy is a Claude Code plugin that puts a living 3D pet beside your terminal prompt. Hatch an egg, get a random creature, and let it keep you company while you code.
 
+![A 3D baby dragon stands beside the Claude Code prompt. It says hello, is happy when Claude finishes a haiku, and answers when the user writes its name](docs/beside-prompt.gif)
+
 ![Better Buddy, a 3D terminal pet for Claude Code. A legendary bunny comes out of an ice egg. Then a bunny, a panda, a dragon and a kappa play on the playground with a ball, a slide, a swing and an apple](docs/buddy.gif)
 
 ## Install the Claude Code plugin
@@ -13,8 +15,6 @@ Better Buddy is a Claude Code plugin that puts a living 3D pet beside your termi
 Then run `/better-buddy` to get your first egg. It takes some minutes, and later eggs take less than one minute. Click the egg when it is ready.
 
 ## Your buddy
-
-![A 3D baby dragon stands beside the Claude Code prompt. It says hello, is happy when Claude finishes a haiku, and answers when the user writes its name](docs/beside-prompt.gif)
 
 - **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality.
 - **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
