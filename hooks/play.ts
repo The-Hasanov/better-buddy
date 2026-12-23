@@ -472,7 +472,7 @@ const giveSpace = (world: World): World => ({
 const breathe = (player: Player, talkingId: string | null): Player => {
   const isIdle = player.task.kind === 'rest'
   const life = { ...player.life, lastStir: player.life.tick, nextFidget: isIdle ? player.life.nextFidget : Infinity }
-  const next = liveOneTick(life, { isWorking: false, isTyping: false, isTalking: player.id === talkingId, pointer: null, stats: player.stats })
+  const next = liveOneTick(life, { isWorking: false, isTyping: false, isTalking: player.id === talkingId, pointer: null, stats: player.stats, isOnPlayground: true })
 
   return { ...player, life: { ...next, nextFidget: isIdle && next.nextFidget === Infinity ? next.tick + 60 : next.nextFidget } }
 }

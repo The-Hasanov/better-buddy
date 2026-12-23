@@ -17,6 +17,8 @@ import { cleanName, isNameTaken, pickFreeName, rollIdentity } from './roll'
 import { countVisits, findBestFriend, forgetBuddy, growFriendship, inventTalk, readMemories, remember } from './social'
 import { cleanLine, describeBriefly, describeCard, describeSelf, drawCard, pickLine, titleOf } from './voice'
 import type { Bond, Occasion } from './voice'
+import { isMentioned, wishIn } from './wishes'
+import type { Wish } from './wishes'
 
 const COMMAND = 'better-buddy'
 const PANE = 'better-buddy'
@@ -24,6 +26,7 @@ const PAD = 'pad'
 const PARK = 'park'
 const NAME_FIELD = 'name'
 const EGG_ID = 'egg'
+const HIDDEN_KEY = 'isHidden'
 const HATCHER = 'better-buddy:hatcher'
 const OPEN_EGG = 'Open the egg'
 const HATCHER_STATUS = 'Something moves in the egg...'
@@ -80,6 +83,7 @@ const stageAtom = atom({ plugin: 'better-buddy', key: 'stage' } as const, null a
 const visitAtom = atom({ plugin: 'better-buddy', key: 'visit' } as const, null as Visit | null)
 const eggTickAtom = atom({ plugin: 'better-buddy', key: 'eggTick' } as const, 0)
 const neighborAtom = atom({ plugin: 'better-buddy', key: 'hasNeighbor' } as const, false)
+const hiddenAtom = atom({ plugin: 'better-buddy', key: 'isHidden' } as const, false)
 const buddiesAtom = atom({ plugin: 'better-buddy', key: 'buddies' } as const, [] as Identity[])
 
 let hasVoice = true
@@ -88,6 +92,7 @@ let eggCheck: Timer | undefined
 let quietUntil = 0
 let lastEditAt = 0
 let lastPrompt = ''
+let grantedPrompt: string | null = null
 let eggWobble: Timer | undefined
 let nextVisitAt = 0
 let nextRestAt = 0
@@ -175,7 +180,7 @@ const speak = async ($: EngineInterface, identity: Identity, occasion: Occasion,
 const react = async ($: EngineInterface, occasion: Occasion, overheard?: string) => {
   const identity = await read($, identityAtom)
   const isEggInFront = (await read($, eggAtom)) !== null && !(await read($, eggReadyAtom))
-  if (identity && !isEggInFront) await speak($, identity, occasion, overheard)
+  if (identity && !isEggInFront && !(await read($, hiddenAtom))) await speak($, identity, occasion, overheard)
 }
 
 const restBeforeNextRemark = async ($: EngineInterface) => {
@@ -200,7 +205,7 @@ const sayInVisit = async ($: EngineInterface, guest: Identity, speaker: 'guest' 
 }
 
 const canVisit = async ($: EngineInterface) =>
-  (await read($, visitAtom)) === null && (await read($, stageAtom)) === null && (await read($, eggAtom)) === null && !(await read($, neighborAtom))
+  (await read($, visitAtom)) === null && (await read($, stageAtom)) === null && (await read($, eggAtom)) === null && !(await read($, neighborAtom)) && !(await read($, hiddenAtom))
 
 const inviteGuest = async ($: EngineInterface, guest: Identity) => {
   await update($, speechAtom, () => null)
@@ -304,6 +309,8 @@ const invitePersonWhenReady = async ($: EngineInterface) => {
 }
 
 const wakeUp = async ($: EngineInterface) => {
+  const wasHidden = (await $.store.get(HIDDEN_KEY)) === true
+  await update($, hiddenAtom, () => wasHidden)
   await update($, visitAtom, () => null)
   const { egg, isReady } = await refreshEgg($)
   if (egg && !isReady) watchEgg($)
@@ -472,6 +479,7 @@ const welcomeHatchling = async ($: EngineInterface) => {
   const takenNames = (await readAllBuddies($)).map(({ identity }) => identity.name)
   const hatchling: Buddy = { ...egg, identity: { ...egg.identity, name: pickFreeName(egg.identity.name, takenNames, Math.random) } }
   await seatHatchling($, hatchling)
+  await keepHidden($, false)
   await loadBuddies($)
   await showBesidePrompt($, hatchling)
   await refreshEgg($)
@@ -536,6 +544,7 @@ const chooseBuddy = async ($: EngineInterface) => {
     await seatBuddy($, { identity, model })
     await showBesidePrompt($, { identity, model })
   }
+  await keepHidden($, false)
   await $.ui.close({ id: PANE })
   await act($, 'joy')
   await speak($, identity, 'hello')
@@ -592,6 +601,71 @@ const keepChange = async ($: EngineInterface, changed: Identity) => {
   await update($, buddiesAtom, buddies => buddies.map(buddy => (buddy.id === changed.id ? changed : buddy)))
   await update($, identityAtom, current => (current?.id === changed.id ? changed : current))
   await saveIdentity($, changed)
+}
+
+const keepHidden = async ($: EngineInterface, isHidden: boolean) => {
+  await $.store.set(HIDDEN_KEY, isHidden)
+  await update($, hiddenAtom, () => isHidden)
+}
+
+const hideBuddy = async ($: EngineInterface, { name }: Identity) => {
+  await keepHidden($, true)
+  await update($, visitAtom, () => null)
+  await update($, speechAtom, () => null)
+
+  return `${name} hides. To see ${name} again, write "${name} come back" or run /${COMMAND} show.`
+}
+
+const bringBack = async ($: EngineInterface, identity: Identity) => {
+  await keepHidden($, false)
+  await act($, 'joy')
+  await speak($, identity, 'hello')
+
+  return `${identity.name} is back.`
+}
+
+const sizeAfter = (wish: Exclude<Wish, 'hide' | 'show'>, size: BuddySize): BuddySize => {
+  if (wish !== 'grow' && wish !== 'shrink') return wish
+
+  return SIZES[SIZES.indexOf(size) + (wish === 'grow' ? 1 : -1)] ?? size
+}
+
+const resize = async ($: EngineInterface, identity: Identity, size: BuddySize) => {
+  if (size === sizeOf(identity)) return `${identity.name} is already ${size}.`
+
+  await keepChange($, { ...identity, size })
+
+  return `${identity.name} is now ${size}.`
+}
+
+const grantWish = async ($: EngineInterface, buddy: Identity, wish: Wish) => {
+  if (wish !== 'hide' && wish !== 'show') return resize($, buddy, sizeAfter(wish, sizeOf(buddy)))
+
+  const isBesidePrompt = (await read($, identityAtom))?.id === buddy.id
+  if (wish === 'hide') return isBesidePrompt ? hideBuddy($, buddy) : `${buddy.name} is not beside the prompt.`
+
+  return isBesidePrompt && (await read($, hiddenAtom)) ? bringBack($, buddy) : null
+}
+
+const findCalled = async ($: EngineInterface, text: string) => {
+  const known = [await read($, identityAtom), ...(await read($, buddiesAtom))]
+
+  return known.find(buddy => buddy && isMentioned(buddy.name, text)) ?? null
+}
+
+const answerCommandWish = async ($: EngineInterface, text: string) => {
+  const buddy = (await findCalled($, text)) ?? (await read($, identityAtom))
+  const wish = wishIn(text, buddy?.name ?? COMMAND)
+  if (!wish) return null
+  if (!buddy) return `You have no buddy yet. Run /${COMMAND} to get an egg.`
+
+  return (await grantWish($, buddy, wish)) ?? `${buddy.name} is already here.`
+}
+
+const answerPromptWish = async ($: EngineInterface, buddy: Identity, prompt: string) => {
+  const wish = wishIn(prompt, buddy.name)
+
+  return wish && grantWish($, buddy, wish)
 }
 
 const askForName = async ($: EngineInterface) => {
@@ -738,8 +812,6 @@ const pickSize = (wantedRows: number, availableRows: number, availableColumns: n
   return rows < Math.min(SMALLEST_ROWS, wantedRows) ? null : { rows, columns: Math.round(rows * COLUMNS_PER_ROW) }
 }
 
-const isMentioned = (name: string, prompt: string) => new RegExp(`(^|[^\\p{L}])${name}([^\\p{L}]|$)`, 'iu').test(prompt)
-
 const eggLabelOf = (egg: Identity | null, isReady: boolean) => {
   if (isReady) return 'Open me!'
 
@@ -796,13 +868,17 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description: 'See your 3D buddies, select one, or get a new egg',
+      argumentHint: '[hide | show | bigger | smaller | tiny | small | medium | large]',
     })
     void wakeUp($)
 
     return next(e)
   })
 
-  on('command.run', { command: COMMAND }, async $ => {
+  on('command.run', { command: COMMAND }, async ($, e) => {
+    const wishAnswer = await answerCommandWish($, e.args)
+    if (wishAnswer) return { text: wishAnswer }
+
     const { egg, isReady } = await refreshEgg($)
     const identity = await read($, identityAtom)
 
@@ -821,16 +897,31 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  on('prompt.change', { origin: { kind: 'engine' } }, ($, e, next) => {
+    const isGrantedPromptBack = grantedPrompt !== null && e.text.trim() === grantedPrompt
+    if (isGrantedPromptBack) {
+      grantedPrompt = null
+      void $.prompt.fill({ text: '' })
+    }
+
+    return next(e)
+  })
+
   on('prompt.submit', async ($, e, next) => {
     if (e.command || e.isMeta) return next(e)
 
-    lastPrompt = e.text
     const identity = await read($, identityAtom)
-    const friend = (await read($, buddiesAtom)).find(({ id, name }) => id !== identity?.id && isMentioned(name, e.text))
-    const called = identity && isMentioned(identity.name, e.text) ? identity : friend
-    if (!identity || !called) return next(e)
+    const called = await findCalled($, e.text)
+    const wishAnswer = called && (await answerPromptWish($, called, e.text))
+    if (wishAnswer) {
+      grantedPrompt = e.text.trim()
+      return { drop: wishAnswer }
+    }
 
-    if (called === identity) void answerMention($, e.text)
+    lastPrompt = e.text
+    if (!identity || !called || (await read($, hiddenAtom))) return next(e)
+
+    if (called.id === identity.id) void answerMention($, e.text)
     else if (await canVisit($)) void comeWhenCalled($, identity, called, e.text)
 
     return next({ ...e, context: [...(e.context ?? []), introduce(called)] })
@@ -888,7 +979,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     const isReadyEggInPlace = await read($, eggReadyAtom)
-    if (isReadyEggInPlace) return next(e)
+    if (isReadyEggInPlace || (await read($, hiddenAtom))) return next(e)
 
     const waitingEgg = await read($, eggAtom)
     const identity = waitingEgg ?? (await read($, identityAtom))

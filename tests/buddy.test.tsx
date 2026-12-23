@@ -2,8 +2,8 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import type { Identity, Rarity } from '../types'
-import { liveOneTick, newborn, startAct, ticksPerDrawing } from '../hooks/behavior'
+import type { Act, Identity, Rarity } from '../types'
+import { ACT_TICKS, glyphsOf, liveOneTick, newborn, placeParts, startAct, ticksPerDrawing } from '../hooks/behavior'
 import { hatchScene } from '../hooks/hatching'
 import { buildCrackingEgg, unpackModel } from '../hooks/mesh'
 import { shineOf, sparksAround } from '../hooks/rarity'
@@ -18,6 +18,7 @@ import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear,
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { cleanLine } from '../hooks/voice'
+import { wishIn } from '../hooks/wishes'
 import { DUMPLING } from './dumpling'
 
 const CELL = {
@@ -568,6 +569,104 @@ test('a buddy keeps its new size', async ($, on) => {
   await cell.unmount()
 })
 
+test('a prompt with only the name and a wish is a wish, and work for Claude is not', () => {
+  const wishes = {
+    'Mochi hide': 'hide', 'please hide, mochi!': 'hide', 'Mochi go away': 'hide', 'can you hide yourself Mochi?': 'hide',
+    'Mochi cameback': 'show', 'mochi come back please': 'show', 'Mochi, comeback': 'show',
+    'Mochi bigger': 'grow', 'make Mochi a bit smaller': 'shrink', 'set Mochi size to small': 'small', 'Mochi be TINY': 'tiny',
+    'Mochi, hide the sidebar': null, 'Mochi, make the button bigger': null, 'Mochi, you are so big': null, 'Mochi': null, 'Mochi, how are you?': null,
+  }
+  for (const [prompt, wish] of Object.entries(wishes)) expect(`${prompt}: ${wishIn(prompt, 'Mochi')}`).toBe(`${prompt}: ${wish}`)
+})
+
+test('a buddy hides and comes back, by prompt and by command', async ($, on) => {
+  const { clock, submitted, asked, stored, opened } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  const isShown = async () => (await cell.find({ type: 'Text', text: /^Mochi$/ })) !== undefined
+  const run = async (args: string) => {
+    await $.command.run({ command: 'better-buddy', args } as never)
+    await settle(clock)
+  }
+  const write = async (text: string) => {
+    await $.prompt.submit(typed(text)).catch(() => undefined)
+    await settle(clock)
+  }
+  expect(await isShown()).toBe(true)
+
+  await write('Mochi hide')
+  expect(await isShown()).toBe(false)
+  expect(stored.get('isHidden')).toBe(true)
+  await $.session.start(begin)
+  await settle(clock)
+  expect(await isShown()).toBe(false)
+
+  await write('Mochi, where is my semicolon?')
+  expect(submitted).toEqual(['Mochi, where is my semicolon?'])
+  expect(asked.length).toBe(0)
+
+  await write('mochi cameback')
+  expect(await isShown()).toBe(true)
+  await run('hide')
+  expect(await isShown()).toBe(false)
+  await run('show')
+  expect(await isShown()).toBe(true)
+  expect(submitted.length).toBe(1)
+  expect(opened.length).toBe(0)
+  await cell.unmount()
+})
+
+type BoxEvents = { change: (e: { text: string; cursor: number; origin: { kind: 'engine' } }) => Promise<unknown> }
+
+test('a granted wish does not stay in the message box, and another draft does', async ($, on) => {
+  const { clock } = setUp(on, hatched())
+  const fills: string[] = []
+  on('prompt.change', (_, e) => ({ text: e.text }))
+  on('prompt.fill', (_, e) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  const putBack = async (text: string) => {
+    await ($.prompt as unknown as BoxEvents).change({ text, cursor: text.length, origin: { kind: 'engine' } })
+    await settle(clock)
+  }
+  await $.session.start(begin)
+  await settle(clock)
+
+  await putBack('Mochi hide')
+  await $.prompt.submit(typed('Mochi hide')).catch(() => undefined)
+  await putBack('a different draft')
+  expect(fills).toEqual([])
+  await putBack('Mochi hide')
+  expect(fills).toEqual([''])
+})
+
+test('a prompt or the command changes the size of a buddy', async ($, on) => {
+  const { clock, files, submitted } = setUp(on, withPip())
+  await $.session.start(begin)
+  await settle(clock)
+  const sizeIn = (file: string) => (JSON.parse(files[file]!) as Identity).size
+
+  await $.prompt.submit(typed('Mochi smaller please')).catch(() => undefined)
+  expect(sizeIn('identity.json')).toBe('medium')
+  await $.command.run({ command: 'better-buddy', args: 'tiny' } as never)
+  expect(sizeIn('identity.json')).toBe('tiny')
+  await $.prompt.submit(typed('make Pip small')).catch(() => undefined)
+  expect(sizeIn('friends/pip-pip-1/identity.json')).toBe('small')
+  expect(sizeIn('identity.json')).toBe('tiny')
+  expect(submitted.length).toBe(0)
+})
+
+test('with no buddy, a wish does not start an egg', async ($, on) => {
+  const { clock, spawned } = setUp(on, {})
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: 'hide' } as never)
+  await settle(clock)
+  expect(spawned.length).toBe(0)
+})
+
 test('the export writes one GLB file and one STL file', async ($, on) => {
   const { clock, files } = setUp(on, hatched())
   const pane = await openPlaygroundPane($, clock)
@@ -833,6 +932,37 @@ test('it looks around but never spins', () => {
 
   expect(widest > 0.3).toBe(true)
   expect(widest < 1).toBe(true)
+})
+
+const NEW_FIDGETS: readonly Act[] = ['sneeze', 'butterfly', 'doze']
+
+test('it sneezes, watches a butterfly and almost sleeps beside the prompt, but not on the playground', () => {
+  const fidgetsIn = (situation: Situation) => {
+    const seen = new Set<Act | null>()
+    for (let turn = 0; turn < 500; turn += 1) seen.add(liveOneTick({ ...newborn(), nextFidget: 0 }, situation).act)
+
+    return NEW_FIDGETS.filter(act => seen.has(act))
+  }
+
+  expect(fidgetsIn(CALM)).toEqual(NEW_FIDGETS)
+  expect(fidgetsIn({ ...CALM, isOnPlayground: true })).toEqual([])
+})
+
+test('each new idle move shows its signs in the picture and then stops', () => {
+  const parts = unpackModel(DUMPLING)
+  for (const act of NEW_FIDGETS) {
+    let life = { ...startAct(newborn(), act), nextFidget: Infinity }
+    let signs = 0
+    for (let tick = 0; tick < ACT_TICKS[act]; tick += 1) {
+      const glyphs = glyphsOf(life, 'fire')
+      signs += glyphs.length
+      expect(glyphs.every(({ x, y }) => x >= 0 && x < 1 && y >= 0 && y < 1)).toBe(true)
+      expect(parts.map(placeParts(life, CALM)(parts)).flat().every(Number.isFinite)).toBe(true)
+      life = liveOneTick(life, CALM)
+    }
+    expect(signs > 0).toBe(true)
+    expect(life.act).toBe(null)
+  }
 })
 
 test('it looks at the message box while the user types', () => {

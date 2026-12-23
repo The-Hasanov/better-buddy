@@ -20,7 +20,7 @@ export type Life = {
   lastStir: number
   isAsleep: boolean
 }
-export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number }
+export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number; isOnPlayground?: boolean }
 
 export const FRAME_MS = 100
 
@@ -28,6 +28,7 @@ export const REVEAL_TICK = 38
 
 export const ACT_TICKS: Record<Act, number> = {
   wave: 22, joy: 18, startle: 14, listen: 24, cuddle: 22, giggle: 16, stretch: 20, dance: 36, hatch: 26, wobble: 12, crack: REVEAL_TICK + 26, farewell: 32,
+  sneeze: 26, butterfly: 50, doze: 48,
 }
 const BLINK_TICKS = 2
 const EYE_SIZE = 1.22
@@ -41,6 +42,9 @@ const HEART = '#ff6f91'
 const SPARK = '#ffd75f'
 const AURA_TICKS = 70
 const SLEEPY = '#8fb8ff'
+const BUTTERFLY = '#ffb3e6'
+const SNEEZE_TICK = 14
+const WAKE_TICK = 32
 
 export const newborn = (): Life => ({
   tick: 0, act: null, actTick: 0, gazeX: 0, gazeY: 0, targetX: 0, targetY: 0, nextGlance: 20, nextFidget: 120, nextBlink: 25, lastStir: 0, isAsleep: false,
@@ -79,12 +83,23 @@ const chooseTarget = (life: Life, { isTyping, isWorking, isTalking, pointer, sta
   return { targetX, targetY, nextGlance: life.tick + pause }
 }
 
-const chooseFidget = (life: Life, { stats, isTalking }: Situation) => {
+const fidgetsFor = ({ energy, curiosity }: Stats, isOnPlayground: boolean): readonly (readonly [Act, number])[] => [
+  ['listen', 35],
+  ['dance', energy * 0.3],
+  ['stretch', 65 - energy * 0.3],
+  ...(isOnPlayground ? [] : ([['sneeze', 20], ['butterfly', 10 + curiosity * 0.4], ['doze', (100 - energy) * 0.4]] as const)),
+]
+
+const pickFidget = (fidgets: readonly (readonly [Act, number])[]): Act => {
+  let left = Math.random() * fidgets.reduce((sum, [, weight]) => sum + weight, 0)
+
+  return (fidgets.find(([, weight]) => (left -= weight) < 0) ?? fidgets[0]!)[0]
+}
+
+const chooseFidget = (life: Life, { stats, isTalking, isOnPlayground = false }: Situation) => {
   if (life.act || life.isAsleep || isTalking || life.tick < life.nextFidget) return {}
 
-  const lively: Act = Math.random() * 100 < stats.energy * 0.45 ? 'dance' : 'stretch'
-
-  return { act: Math.random() < 0.35 ? ('listen' as const) : lively, actTick: 0, nextFidget: life.tick + between(250, 900 - stats.energy * 5) }
+  return { act: pickFidget(fidgetsFor(stats, isOnPlayground)), actTick: 0, nextFidget: life.tick + between(250, 900 - stats.energy * 5) }
 }
 
 const ticksUntilSleep = ({ energy }: Stats) => 1_500 + energy * 30
@@ -157,6 +172,43 @@ const restingPose = (life: Life, { isWorking, isTalking, stride = 0 }: Situation
   }
 }
 
+const butterflyAt = (tick: number) => {
+  const progress = tick / ACT_TICKS.butterfly
+
+  return { x: 0.96 - progress * 0.92, y: 0.16 + swing(tick, 0.35) * 0.09 }
+}
+
+const sneezePose = (pose: Pose, tick: number): Pose => {
+  const inhale = tick < SNEEZE_TICK ? (tick / SNEEZE_TICK) * (0.85 + swing(tick, 1.5) * 0.15) : 0
+  const recoil = tick < SNEEZE_TICK ? 0 : Math.max(0, 1 - (tick - SNEEZE_TICK) / 10)
+  const jump = Math.sin(Math.min(1, Math.max(0, tick - SNEEZE_TICK) / 4) * Math.PI)
+
+  return {
+    ...pose, hop: jump * 0.07, squash: recoil * 0.1 - inhale * 0.06, headNod: recoil * 0.45 - inhale * 0.42, headTurn: pose.headTurn * 0.3,
+    eyeOpen: inhale > 0.45 || recoil > 0.4 ? SHUT : pose.eyeOpen, earLift: inhale * 0.3 - recoil * 0.3, wingLift: jump * 0.5, armLeft: recoil * 0.5, armRight: recoil * 0.5,
+  }
+}
+
+const butterflyPose = (pose: Pose, tick: number, share: number): Pose => {
+  const { x, y } = butterflyAt(tick)
+  const blend = (from: number, to: number) => from + (to - from) * share
+
+  return { ...pose, turn: blend(pose.turn, (x - 0.5) * 0.7), headTurn: blend(pose.headTurn, (x - 0.5) * 1.3), headNod: blend(pose.headNod, (y - 0.4) * 1.1), eyeOpen: blend(pose.eyeOpen, 1.15), earLift: 0.3 * share, tailWag: swing(tick, 0.8) * 0.35 }
+}
+
+const dozePose = (pose: Pose, tick: number): Pose => {
+  const sinceWake = tick - WAKE_TICK
+  if (sinceWake < 0) {
+    const drowse = tick / WAKE_TICK
+
+    return { ...pose, headNod: pose.headNod * (1 - drowse) + drowse * 0.42, headTilt: drowse * 0.16, eyeOpen: Math.max(SHUT, 1 - drowse * 1.2), squash: pose.squash + drowse * 0.06, earLift: -0.2 * drowse, wingLift: -0.15 * drowse }
+  }
+
+  const look = Math.min(1, (ACT_TICKS.doze - tick) / 5)
+
+  return { ...pose, hop: Math.sin(Math.min(1, sinceWake / 5) * Math.PI) * 0.09, turn: pose.turn * (1 - look), headTurn: pose.headTurn * (1 - look), headNod: -0.08 * look, eyeOpen: 1 + 0.22 * look, earLift: 0.35 * look }
+}
+
 const actPose = (pose: Pose, act: Act, tick: number): Pose => {
   const progress = tick / ACT_TICKS[act]
   const fade = Math.sin(Math.min(1, progress) * Math.PI)
@@ -184,6 +236,12 @@ const actPose = (pose: Pose, act: Act, tick: number): Pose => {
       return { ...pose, squash: -0.09 * fade, armLeft: 1.7 * fade, armRight: 1.7 * fade, headNod: -0.35 * fade, eyeOpen: fade > 0.5 ? SHUT : pose.eyeOpen, wingLift: 0.7 * fade }
     case 'dance':
       return { ...pose, lean: swing(tick, 0.7) * 0.13, hop: bounce(progress, 6) * 0.04, armLeft: 0.8 + swing(tick, 0.7) * 0.7, armRight: 0.8 - swing(tick, 0.7) * 0.7, headTilt: -swing(tick, 0.7) * 0.16, tailWag: swing(tick, 0.7) * 0.5, turn: pose.turn * 0.4 }
+    case 'sneeze':
+      return sneezePose(pose, tick)
+    case 'butterfly':
+      return butterflyPose(pose, tick, Math.min(1, progress * 6, (1 - progress) * 6))
+    case 'doze':
+      return dozePose(pose, tick)
     case 'wobble':
       return { ...pose, lean: swing(tick, 1.3) * 0.16 * fade }
     case 'hatch':
@@ -277,6 +335,19 @@ export const rise = (text: string, color: string, tick: number, starts: readonly
     .filter(([, , delay]) => tick >= delay && tick < delay + 12)
     .map(([x, y, delay]) => ({ text, color, x: x + Math.sin((tick - delay) * 0.6) * 0.03, y: y - (tick - delay) * 0.02 }))
 
+const sneezeSparks = (text: string, color: string, tick: number): Glyph[] => {
+  const age = tick - SNEEZE_TICK
+  if (age < 0 || age > 8) return []
+
+  return [-0.02, 0.012, 0.035].map((fall, at) => ({ text, color, x: 0.28 - age * (0.026 - at * 0.004), y: 0.45 + age * fall }))
+}
+
+const dozeGlyphs = (tick: number): Glyph[] => {
+  if (tick < WAKE_TICK) return rise('z', SLEEPY, tick, [[0.72, 0.28, 14], [0.8, 0.24, 20]])
+
+  return tick < WAKE_TICK + 8 ? [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }] : []
+}
+
 export const glyphsOf = (life: Life, element: Element | null): Glyph[] => {
   const { glyph, color } = sparkOf(element)
 
@@ -286,6 +357,9 @@ export const glyphsOf = (life: Life, element: Element | null): Glyph[] => {
   if (life.act === 'dance') return rise('♪', SPARK, life.actTick % 18, [[0.12, 0.35, 0], [0.88, 0.3, 6]])
   if (life.act === 'startle') return [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }]
   if (life.act === 'listen') return [{ text: '?', color: SLEEPY, x: 0.86, y: 0.14 }]
+  if (life.act === 'sneeze') return sneezeSparks(glyph, color, life.actTick)
+  if (life.act === 'butterfly') return [{ text: life.actTick % 4 < 2 ? '⋈' : '×', color: BUTTERFLY, ...butterflyAt(life.actTick) }]
+  if (life.act === 'doze') return dozeGlyphs(life.actTick)
   if (element && !life.act) return rise(glyph, color, life.tick % AURA_TICKS, [[0.12, 0.5, 0], [0.9, 0.42, 5]])
 
   return []

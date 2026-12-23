@@ -22,7 +22,7 @@ export type Identity = {
 export type PackedPart = { name: string; color: string; pivot: number[]; vertices: string; triangles: string }
 export type PackedModel = { version: 1; id: string; unit: number; parts: PackedPart[] }
 
-export type Act = 'wave' | 'joy' | 'startle' | 'listen' | 'cuddle' | 'giggle' | 'stretch' | 'dance' | 'hatch' | 'wobble' | 'crack' | 'farewell'
+export type Act = 'wave' | 'joy' | 'startle' | 'listen' | 'cuddle' | 'giggle' | 'stretch' | 'dance' | 'hatch' | 'wobble' | 'crack' | 'farewell' | 'sneeze' | 'butterfly' | 'doze'
 export type Cue = { id: number; act: Act }
 export type Visit = { guest: Identity; line: { speaker: 'guest' | 'host'; text: string } | null }
 export type Scene = 'crack' | 'reveal' | 'playground'
@@ -42,6 +42,7 @@ declare module 'claude-code' {
       visit: Visit | null
       eggTick: number
       hasNeighbor: boolean
+      isHidden: boolean
     }
   }
 }

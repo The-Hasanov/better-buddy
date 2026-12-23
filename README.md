@@ -21,6 +21,17 @@ Then run `/better-buddy` to get your first egg. It takes some minutes, and later
 
 Click your buddy to pet it. Click it four times quickly to tickle it.
 
+### Hide it or change its size
+
+Write a short prompt with its name, or use the command. The words can vary: "please hide, Mochi" also works. Claude does not get these prompts.
+
+| Prompt | Command | Result |
+|---|---|---|
+| `Mochi hide` | `/better-buddy hide` | The buddy hides, also in new sessions |
+| `Mochi come back` | `/better-buddy show` | The buddy comes back |
+| `Mochi bigger`, `Mochi smaller` | `/better-buddy bigger` | The size changes by one step |
+| `Mochi tiny` | `/better-buddy tiny` | Sets the size: `tiny`, `small`, `medium` or `large` |
+
 ## The playground
 
 Run `/better-buddy` again to see all your buddies.
