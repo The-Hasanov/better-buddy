@@ -30,87 +30,24 @@ If not, copy the tool one time. An artifact is necessary only for this copy, and
 
 From the instructions of the type, use only its safety scope. Do not follow its steps to sketch, save, publish, start agents, or make tabs and tests.
 
-## 2. Design it
+## 2. Make the body
 
-Write the design in `<root>/project/`, where `<root>` is a new folder in your scratchpad. `example/` shows the Partdown format. Keep the file names as they are there, with `.part.txt` and `main.asm.txt`, and `partdown.md` in the kernel folder explains it: search for `**Sculpt**`. Design only the pet. Nobody prints it, so `design.json` is only this:
-
-```json
-{"v": 1, "title": "Buddy", "units": "metric", "couldInjure": false}
-```
-
-Build it with this command, called `$cad` below. Do the checksum check before the first build:
+The plugin has a template for each animal. One script mixes the template with the colors and the mark of the element, builds each part, and draws a picture. Use a new folder in your scratchpad as `<root>`:
 
 ```sh
-node ~/.claude/better-buddy/tool/artifact-type/cli.mjs <root>/project --picture <root>/look.png --view front,right
+node "${CLAUDE_PLUGIN_ROOT}/scripts/make-buddy.mjs" <root>
 ```
 
-Ignore its notes about print, fits, tests and how to save. Only errors are important.
+It needs about 10 seconds. If it reports an error, stop and answer with the error in one short sentence. Do not design a different body by hand.
 
-The plugin moves the parts, so keep this contract:
+Look at `<root>/look.png` one time. It shows the pet from the front and from the side. If the pet is clearly broken, for example without a head, stop and say so in one short sentence.
 
-- Z is up, the front looks toward -Y, the feet are on z = 0, and x = 0 is the center. The height is about 60 mm. The creature's own left is +X.
-- Each instance in `main.asm` is one part with an exact name. Always make `body`, `head`, `eye_left` and `eye_right`. Add what the creature has: `ear_left`, `ear_right`, `arm_left`, `arm_right`, `leg_left`, `leg_right`, `wing_left`, `wing_right`, `tail`.
-- A detail starts with the name of the part that it moves with: `body_belly`, `head_snout`, `head_horn_left`, `eye_left_shine`, `tail_tip`. A flipper is an `arm`. A gill or an antenna is an `ear`.
-- Let each part that moves (`head`, `ear`, `arm`, `leg`, `wing`, `tail`) go 5 mm or more into its neighbor, so that a turn of 25 degrees shows no gap. Small details go in 1 to 4 mm. These overlaps are correct.
-
-### House style
-
-All buddies are one family: a classic, soft toy animal, as from one good studio. A person must know the species in one second. The element is only a coat of color and one small mark. It never changes the anatomy.
-
-Start from `example/`, because its proportions are correct. Copy it, and keep the shape of `body`, `body_belly`, `head`, `eye`, `eye_shine`, `arm` and `leg`, with changes of size and position of 10% at most. If you make the head wider, move the eyes with it. Then replace the dragon parts with the parts of the species.
-
-- **Head:** about half of the height, wide and round. The eyes are large and dark, near the middle of the face, with one white shine.
-- **Face:** always a light snout, muzzle, bill or face patch, and a small nose. Two small blush spots are good. Make no wide mouth and no teeth. A mouth is not necessary.
-- **Species parts:** only those that the animal has, short, thick and round, and close to the body. The gills of an axolotl are three short, thick lobes on each side. Left and right are the same.
-- **Never:** balls on stalks, antennas, tentacles, long thin tips, spikes around the head, a crown, a spiral tail, a second color on each tip, or more than one element mark.
-
-### Colors
-
-Read `${CLAUDE_PLUGIN_ROOT}/scripts/style.json`. It has the only colors that you can use for each element, and the size limits that the import measures. The example has its own old colors, so change the color of each part that you copy. Ignore the colors in `look`.
-
-- `main`: select one of the two. It covers the body, the head and most of the other parts, about 60% of the buddy.
-- `light`: the belly and the face patch.
-- `second`: the arms and feet, or the ears and the tail. Not all of them.
-- `accent`: the element mark, and at most one more small part.
-- Use `shared` for the eyes, the shine and the blush. The nose uses the color of the eyes.
-
-### One element mark
-
-Select only one, smaller than a quarter of the head:
-
-| `element` | The mark |
-|---|---|
-| `water` | a small round fin on the head, or a drop-shaped tail tip |
-| `fire` | a small flame tuft on the head, or a flame-shaped tail tip |
-| `grass` | a sprout with two leaves on the head, or one small flower beside an ear |
-| `light` | a small star on the tail tip, or a soft star on the forehead |
-| `chaos` | one ear in `second`, with the same shape as the other ear, or a small crescent on the forehead |
-| `electric` | a short bolt-shaped tail, or a small zigzag tuft on the head |
-| `ice` | three short, blunt crystals as a tuft on the head, or white fluffy cheeks |
-| `rock` | two short stone horns, or three low, round plates on the back |
-
-The user sees the buddy at about 48 x 24 pixels. Use no detail smaller than 2.5 mm. Put the tail to one side, so that it shows from the front.
-
-`example/` beside this file is a complete design that works, with the traps already solved: each part is drawn at its final place and is fixed to `world` with `same_way: true`, because an STL export uses the part's own axes. Left and right parts use a `side` parameter of 1 or -1.
-
-Build it, and look at the picture from the front and from the side. Ask yourself: is the species clear in one second, is it calm and sweet, and does it look like a brother or sister of the example? If one answer is no, remove details before you add new ones.
-
-## 3. Export it
-
-With `$cad` as `node ~/.claude/better-buddy/tool/artifact-type/cli.mjs`, and `<out>` as a new folder in your scratchpad, export each instance:
+## 3. Hatch it
 
 ```sh
-$cad <root>/project --body <instance> --stl <out>/<instance>.stl
+node "${CLAUDE_PLUGIN_ROOT}/scripts/import-model.mjs" <root>/out
 ```
 
-Write `<out>/parts.json`: `[{ "name": "head", "file": "head.stl", "color": "#2ec4a6" }]`, one entry for each instance, with the color from its part file.
-
-## 4. Hatch it
-
-```sh
-node "${CLAUDE_PLUGIN_ROOT}/scripts/import-model.mjs" <out>
-```
-
-The script makes the model small, finds the joints and writes `egg/model.json`. The plugin then calls the user to open the egg. It also measures the design against the house style. If it reports a fault, correct the design and export it again. Do not change the limits.
+The script makes the model small, finds the joints and writes `egg/model.json`. The plugin then calls the user to open the egg.
 
 The pet shows itself to the user, so write no summary.

@@ -41,6 +41,10 @@ export async function findBestFriend($: EngineInterface, identity: Identity, bud
   return best
 }
 
+export async function forgetBuddy($: EngineInterface, id: string) {
+  for (const key of await $.store.keys()) if (key.includes(id)) await $.store.delete(key)
+}
+
 const introduce = (identity: Identity) => {
   const { name, species, traits, element, quirk, fears } = identity
   const nature = natureOf(identity)

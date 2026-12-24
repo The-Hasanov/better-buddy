@@ -1,7 +1,7 @@
 import type { Kind } from '../types'
 import type { Occasion } from './voice'
 
-type KindNature = { egg: string; title: string; pitch: readonly string[]; nature: string | null; lines: Record<Occasion, readonly string[]> | null }
+type KindNature = { egg: string; title: string; pitch: readonly string[]; nature: string | null; lines: Partial<Record<Occasion, readonly string[]>> | null }
 
 export const KINDS: Record<Kind, KindNature> = {
   creature: {

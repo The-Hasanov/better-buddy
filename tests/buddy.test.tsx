@@ -1,16 +1,28 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
-import type { Identity } from '../types'
-import { liveOneTick, newborn, placeParts } from '../hooks/behavior'
+import type { Act, Identity, Rarity } from '../types'
+import { ACT_TICKS, glyphsOf, liveOneTick, newborn, placeParts, startAct, ticksPerDrawing } from '../hooks/behavior'
+import { hatchScene } from '../hooks/hatching'
+import { buildCrackingEgg, isPackedModel, unpackModel } from '../hooks/mesh'
+import { shineOf, sparksAround } from '../hooks/rarity'
 import type { Situation } from '../hooks/behavior'
-import { rollIdentity } from '../hooks/roll'
+import { ASH_TICKS, burnAway, scatterAshes } from '../hooks/ashes'
+import { EMPTY } from '../hooks/render'
+import { buildGlb, buildStl } from '../hooks/export'
+import { ELEMENT_NAMES } from '../hooks/elements'
+import { limitColors } from '../hooks/palette'
+import { spotAt } from '../hooks/park'
+import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
+import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
+import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { buildCar, CARS } from '../hooks/car'
 import { buildImp, buildMuse } from '../hooks/characters'
-import { inventTalk } from '../hooks/social'
 import { KINDS } from '../hooks/kinds'
-import { isPackedModel, unpackModel } from '../hooks/mesh'
+import { inventTalk } from '../hooks/social'
 import { cleanLine, describeSelf, pickLine } from '../hooks/voice'
+import { wishIn } from '../hooks/wishes'
 import { DUMPLING } from './dumpling'
 
 const CELL = {
@@ -23,10 +35,12 @@ const CELL = {
 const PANE = {
   plugin: 'better-buddy',
   component: 'Pane',
-  requestId: 'buddy',
+  requestId: 'better-buddy',
   surface: 'terminal',
   props: { title: 'Better Buddy', isFocused: true, bodyColumns: 160, placement: 'full', scroll: { offset: 0, bodyRows: 48, contentRows: 48 }, view: {} },
 } as unknown as typeof CELL
+
+const NARROW_PANE = { ...PANE, props: { ...PANE.props, bodyColumns: 80, scroll: { offset: 0, bodyRows: 24, contentRows: 24 } } } as unknown as typeof CELL
 
 const BAND = {
   plugin: 'better-buddy',
@@ -48,20 +62,41 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const spawned: string[] = []
   const toasts: string[] = []
   const opened: { id: string; placement?: string }[] = []
-  mock.store(on)
+  const blits: string[] = []
+  const stored = new Map<string, unknown>()
+  const disk = { isLocked: false, beforeRead: Promise.resolve(), onForget: () => {} }
+  const terminal = { sessionId: 'session-1', blitMs: 0 }
+  on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
+  on('store.set', (_, e) => {
+    stored.set(e.key, e.value)
+    return { value: undefined } as never
+  })
+  on('store.delete', (_, e) => {
+    disk.onForget()
+    stored.delete(e.key)
+    return { value: undefined } as never
+  })
+  on('store.keys', () => ({ value: [...stored.keys()] }) as never)
   mock.env(on, { HOME: '/home/me' })
   const nameOf = (path: string) => path.replace(/^.*better-buddy\//, '')
 
   on('fs.stat', (_, e) => (nameOf(e.path) in files ? { value: { kind: 'file', size: 1, mtimeMs: 0, version: '1' } } : { deny: 'missing' }) as never)
-  on('fs.read', (_, e) => ({ value: files[nameOf(e.path)] }) as never)
+  on('fs.read', async (_, e) => {
+    await disk.beforeRead
+    return { value: files[nameOf(e.path)] } as never
+  })
   on('fs.write', (_, e) => {
-    files[nameOf(e.path)] = String((e as { text?: string; content?: string }).text ?? (e as { content?: string }).content)
+    const { base64 } = e as { base64?: string }
+    files[nameOf(e.path)] = base64 ?? String((e as { text?: string; content?: string }).text ?? (e as { content?: string }).content)
     return { value: {} } as never
   })
   on('fs.remove', (_, e) => {
+    if (disk.isLocked) return { deny: 'busy' } as never
     delete files[nameOf(e.path)]
     return { value: {} } as never
   })
+  on('session.id', () => ({ value: terminal.sessionId }) as never)
+  on('classic.SessionStart', () => ({}))
   on('session.redact', (_, e) => ({ value: e.text }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'better-buddy' } }))
@@ -85,6 +120,12 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     opened.push(e)
     return { value: { isPlaced: true } } as never
   })
+  on('ui.blit', async (_, e) => {
+    blits.push((e as { cells: string }).cells)
+    if (terminal.blitMs > 0) await clock.sleep(terminal.blitMs)
+    return { value: {} } as never
+  })
+  on('ui.focus', { plugin: '*' }, () => ({ value: {} }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
   on('agent.list', () => ({ value: [] }) as never)
   on('agent.spawn', (_, e) => {
@@ -96,7 +137,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: undefined } as never
   })
 
-  return { clock, asked, submitted, spawned, toasts, opened, files }
+  return { clock, asked, submitted, spawned, toasts, opened, files, blits, stored, disk, terminal }
 }
 
 const begin = { cwd: '/', surface: 'terminal', isInteractive: true } as const
@@ -115,6 +156,25 @@ test('a hatched buddy greets the user and shows its name', async ($, on) => {
 
   expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
   expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
+  await ui.unmount()
+})
+
+test('the buddy wakes again after /clear, but one time only in each session', async ($, on) => {
+  const { clock, terminal, files } = setUp(on, {})
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(CELL)
+  Object.assign(files, hatched())
+
+  await $.classic.SessionStart({ source: 'compact' })
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeUndefined()
+
+  terminal.sessionId = 'session-2'
+  await $.classic.SessionStart({ source: 'clear' })
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -211,24 +271,33 @@ test('without its own voice it sends nothing to a model', { options: { voice: fa
   expect(asked.length).toBe(0)
 })
 
+type Mounted = { find: (query: { type: 'Raster' }) => Promise<unknown> }
+const wordsOnPlayground = async (pane: Mounted) => {
+  const { props } = (await pane.find({ type: 'Raster' })) as { props: { cells: string } }
+  const bytes = Uint8Array.from(atob(props.cells), letter => letter.charCodeAt(0))
+  const words = new Uint32Array(bytes.buffer)
+
+  return Array.from({ length: words.length / 3 }, (_, at) => String.fromCodePoint(words[at * 3]!)).join('')
+}
+
 const nameIn = (file: string | undefined) => (JSON.parse(file ?? '{}') as Identity).name
 
-test('a new egg waits beside the prompt, and the crack and the reveal use the full screen', async ($, on) => {
+test('a new egg waits beside the prompt, and the full screen shows a hatchling with a name that no other buddy has', async ($, on) => {
   const { clock, submitted, spawned, toasts, opened, files } = setUp(on, hatched())
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
   expect(spawned.length).toBe(0)
-  const gallery = await $.ui.mount(PANE)
-  expect(await gallery.find({ type: 'Text', text: /New egg/ })).toBeDefined()
-  await gallery.key({ key: 'right', in: 'stage' })
+  const playground = await $.ui.mount(PANE)
+  expect(await wordsOnPlayground(playground)).toContain('+ New egg')
+  await playground.key({ key: 'right', in: 'pad' })
   await settle(clock)
-  expect(await gallery.find({ type: 'Text', text: /^A new egg$/ })).toBeDefined()
+  expect(await playground.find({ type: 'Text', text: /^A new egg$/ })).toBeDefined()
   expect(spawned.length).toBe(0)
-  await gallery.key({ key: 'return', in: 'stage' })
+  await playground.key({ key: 'return', in: 'pad' })
   await settle(clock)
-  await gallery.unmount()
+  await playground.unmount()
   opened.length = 0
   const cell = await $.ui.mount(CELL)
 
@@ -247,28 +316,29 @@ test('a new egg waits beside the prompt, and the crack and the reveal use the fu
   expect(await cell.find({ type: 'Text', text: /Mochi| egg/ })).toBeUndefined()
   expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
 
-  const hatchling = nameIn(files['egg/identity.json'])
+  files['egg/identity.json'] = JSON.stringify({ ...JSON.parse(files['egg/identity.json']!), name: 'mochi' })
   const band = await $.ui.mount(BAND)
   expect((await band.findAll({ type: 'Text' })).length > 20).toBe(true)
   await band.press({ key: 'open-egg' })
   await settle(clock)
   expect(opened.map(({ placement }) => placement)).toEqual(['full'])
   const pane = await $.ui.mount(PANE)
-  expect(await pane.find({ type: 'Text', text: new RegExp(hatchling) })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: / the / })).toBeUndefined()
 
   await pane.advance(200)
   await settle(clock)
   await pane.advance(4_500)
   await settle(clock)
+  const hatchling = nameIn(files['identity.json'])
+  expect(hatchling.toLowerCase()).not.toBe('mochi')
   expect(await pane.find({ type: 'Text', text: new RegExp(`${hatchling} the`) })).toBeDefined()
-  expect(nameIn(files['identity.json'])).toBe(hatchling)
   expect('egg/identity.json' in files).toBe(false)
   expect(Object.keys(files).filter(name => name.startsWith('friends/mochi-')).length).toBe(2)
 
   await pane.advance(3_000)
   await settle(clock)
   expect(await pane.find({ type: 'Text', text: /Energy/ })).toBeDefined()
-  expect(await pane.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  expect(await wordsOnPlayground(pane)).toContain('Mochi')
   await pane.unmount()
   await band.unmount()
   await cell.unmount()
@@ -286,7 +356,7 @@ test('with no buddy, the command gets the first egg', async ($, on) => {
   expect('egg/identity.json' in files).toBe(true)
 })
 
-test('the gallery shows all buddies, and Enter takes the selected one', async ($, on) => {
+test('the playground shows all buddies, and Enter takes the selected one', async ($, on) => {
   const { clock, files } = setUp(on, withPip())
   await $.session.start(begin)
   await settle(clock)
@@ -295,15 +365,591 @@ test('the gallery shows all buddies, and Enter takes the selected one', async ($
   const pane = await $.ui.mount(PANE)
   expect(await pane.find({ type: 'Text', text: /^Mochi the/ })).toBeDefined()
 
-  await pane.key({ key: 'right', in: 'stage' })
+  await pane.key({ key: 'right', in: 'pad' })
   await settle(clock)
   expect(await pane.find({ type: 'Text', text: /^Pip the/ })).toBeDefined()
   expect(nameIn(files['identity.json'])).toBe('Mochi')
 
-  await pane.key({ key: 'return', in: 'stage' })
+  await pane.key({ key: 'return', in: 'pad' })
   await settle(clock)
   expect(nameIn(files['identity.json'])).toBe('Pip')
   expect(Object.keys(files).filter(name => name.startsWith('friends/mochi-')).length).toBe(2)
+  await pane.unmount()
+})
+
+const openPlaygroundPane = async ($: Parameters<TestBody>[0], clock: Parameters<typeof settle>[0], site = PANE) => {
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+
+  return $.ui.mount(site)
+}
+
+test('all buddies are on the playground, and they move until the pane closes', async ($, on) => {
+  const { clock, blits } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  const words = await wordsOnPlayground(pane)
+  expect(words).toContain('♥ Mochi')
+  expect(words).toContain(' Pip ')
+  expect(words).toContain('+ New egg')
+
+  await clock.advance(1_000)
+  expect(blits.length >= 9).toBe(true)
+  expect(new Set(blits).size > 1).toBe(true)
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  const blitsAtClose = blits.length
+  await clock.advance(1_000)
+  expect(blits.length).toBe(blitsAtClose)
+  await pane.unmount()
+})
+
+test('the void asks first, and then the buddy and its memories are gone', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+
+  await pane.key({ key: 'v', in: 'pad' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /to the void for ever/ })).toBeDefined()
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  await pane.press({ key: 'void-no' })
+  await settle(clock)
+  expect(nameIn(files['identity.json'])).toBe('Mochi')
+
+  await pane.press({ key: 'void' })
+  await settle(clock)
+  await pane.press({ key: 'void-yes' })
+  await settle(clock)
+  expect(nameIn(files['identity.json'])).toBe('Pip')
+  expect(await pane.find({ type: 'Text', text: /^Mochi the/ })).toBeUndefined()
+
+  await pane.press({ key: 'void' })
+  await settle(clock)
+  await pane.press({ key: 'void-yes' })
+  await settle(clock)
+  expect(Object.keys(files)).toEqual([])
+  expect(await pane.find({ type: 'Text', text: /^A new egg$/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a goodbye that fails keeps the buddy, and tells the user', async ($, on) => {
+  const { clock, files, disk } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  disk.isLocked = true
+  await pane.key({ key: 'v', in: 'pad' })
+  await settle(clock)
+  await pane.key({ key: 'y', in: 'pad' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /The void did not take Pip/ })).toBeDefined()
+  expect('friends/pip-pip-1/identity.json' in files).toBe(true)
+  await clock.advance(4_000)
+  expect(await wordsOnPlayground(pane)).toContain('Pip')
+  await pane.unmount()
+})
+
+test('a visitor that goes to the void does not come back or leave a friendship', async ($, on) => {
+  const { clock, stored } = setUp(on, withPip())
+  await $.session.start(begin)
+  await settle(clock)
+  await $.prompt.submit(typed('Pip, come here!'))
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  for (const key of ['right', 'v', 'y']) {
+    await pane.key({ key, in: 'pad' })
+    await settle(clock)
+  }
+  await clock.advance(10_000)
+  await settle(clock)
+  expect(stored.size > 0).toBe(true)
+  expect([...stored.keys()].filter(key => key.includes(PIP.id))).toEqual([])
+  const cell = await $.ui.mount(CELL)
+  expect(await cell.find({ type: 'Text', text: /^Pip$/ })).toBeUndefined()
+  await cell.unmount()
+  await pane.unmount()
+})
+
+test('the playground draws less often without the window focus, and at full speed after it opens again', async ($, on) => {
+  const { clock, blits } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.post({ viewer: { isAway: true, isMotionReduced: false } }, { in: 'pad' })
+  await settle(clock)
+  blits.length = 0
+  await clock.advance(1_000)
+  expect(blits.length >= 3 && blits.length <= 5).toBe(true)
+  expect(new Set(blits).size > 1).toBe(true)
+  blits.length = 0
+
+  await pane.unmount()
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  await clock.advance(400)
+  expect(blits.length > 2).toBe(true)
+})
+
+test('the buddy beside the prompt keeps moving without the window focus', async ($, on) => {
+  const { clock } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(CELL)
+  await ui.advance(200)
+  await ui.setWindowFocused(false)
+  const pictures = new Set<string>()
+  for (let step = 0; step < 10; step += 1) {
+    await ui.advance(300)
+    pictures.add(JSON.stringify(await ui.findAll({ type: 'Text', in: 'pet' })))
+  }
+  expect(pictures.size > 5).toBe(true)
+  await ui.unmount()
+})
+
+test('key combinations do nothing on the playground', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'e', ctrl: true, in: 'pad' })
+  await pane.key({ key: 's', meta: true, in: 'pad' })
+  await settle(clock)
+  expect(Object.keys(files).some(name => name.includes('Downloads'))).toBe(false)
+  expect((JSON.parse(files['identity.json']!) as Identity).size).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a narrow terminal still shows the stats and the plan limits', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const narrow = await openPlaygroundPane($, clock, NARROW_PANE)
+  expect(await narrow.find({ type: 'Text', text: /Energy 50 · Curiosity 50/ })).toBeDefined()
+  await narrow.key({ key: 'left', in: 'pad' })
+  await settle(clock)
+  expect(await narrow.find({ type: 'Text', text: /plan limits/ })).toBeDefined()
+  await narrow.unmount()
+})
+
+test('the card shows the selected buddy above its stats when the terminal has room', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  const portraitRowsOf = async (id: string) => (await pane.findAll({ type: 'Text', in: `portrait-${id}` })).filter(({ props }) => (props as { wrap?: string }).wrap === 'truncate').length
+  await pane.advance(300)
+  await settle(clock)
+  await pane.advance(300)
+  expect(await portraitRowsOf(MOCHI.id)).toBe(14)
+
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  await pane.advance(300)
+  await settle(clock)
+  await pane.advance(300)
+  expect(await portraitRowsOf(PIP.id)).toBe(14)
+  expect(await pane.find({ key: `portrait-${MOCHI.id}` })).toBeUndefined()
+  await pane.unmount()
+
+  const short = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 29, contentRows: 29 } } } as unknown as typeof CELL)
+  expect(await short.find({ key: `portrait-${PIP.id}` })).toBeUndefined()
+  expect(await short.find({ type: 'Text', text: /Energy/ })).toBeDefined()
+  await short.unmount()
+})
+
+test('a click on a tiny playground does not throw the ball to nowhere', () => {
+  for (const rows of [1, 2, 3, 4]) {
+    for (let row = 0; row < rows; row += 1) {
+      const spot = spotAt({ columns: 60, rows }, 3, 30, row)
+      expect(spot === null || (Number.isFinite(spot.x) && Number.isFinite(spot.y))).toBe(true)
+    }
+  }
+})
+
+test('after a throw that nobody answers, buddies play with the ball again', () => {
+  let seed = 4
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  let world = welcomeGuests(openPlayground(4), [{ id: 'a', stats: MOCHI.stats }], 4, random)
+  world = throwBall(world, { x: 0, y: 0.6 }, () => false)
+  let kicks = 0
+  for (let tick = 0; tick < 6_000; tick += 1) {
+    world = playOneTick(world, null, random)
+    if (world.players[0]!.task.kind === 'kick') kicks += 1
+  }
+  expect(kicks > 0).toBe(true)
+})
+
+test('a buddy keeps its new size', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  await pane.press({ key: 'size' })
+  await settle(clock)
+  expect((JSON.parse(files['friends/pip-pip-1/identity.json']!) as Identity).size).toBe('tiny')
+  expect((JSON.parse(files['identity.json']!) as Identity).size).toBeUndefined()
+
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  await pane.unmount()
+  const cell = await $.ui.mount(CELL)
+  await cell.advance(1_500)
+  await settle(clock)
+  await cell.advance(300)
+  expect(new Set((await cell.findAll({ type: 'Text', in: 'pet' })).filter(({ props }) => (props as { wrap?: string }).wrap === 'truncate')).size).toBe(6)
+  await cell.unmount()
+})
+
+test('a prompt with only the name and a wish is a wish, and work for Claude is not', () => {
+  const wishes = {
+    'Mochi hide': 'hide', 'please hide, mochi!': 'hide', 'Mochi go away': 'hide', 'can you hide yourself Mochi?': 'hide',
+    'Mochi cameback': 'show', 'mochi come back please': 'show', 'Mochi, comeback': 'show',
+    'Mochi bigger': 'grow', 'make Mochi a bit smaller': 'shrink', 'set Mochi size to small': 'small', 'Mochi be TINY': 'tiny',
+    'Mochi, hide the sidebar': null, 'Mochi, make the button bigger': null, 'Mochi, you are so big': null, 'Mochi': null, 'Mochi, how are you?': null,
+  }
+  for (const [prompt, wish] of Object.entries(wishes)) expect(`${prompt}: ${wishIn(prompt, 'Mochi')}`).toBe(`${prompt}: ${wish}`)
+})
+
+test('a buddy hides and comes back, by prompt and by command', async ($, on) => {
+  const { clock, submitted, asked, stored, opened } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  const isShown = async () => (await cell.find({ type: 'Text', text: /^Mochi$/ })) !== undefined
+  const run = async (args: string) => {
+    await $.command.run({ command: 'better-buddy', args } as never)
+    await settle(clock)
+  }
+  const write = async (text: string) => {
+    await $.prompt.submit(typed(text)).catch(() => undefined)
+    await settle(clock)
+  }
+  expect(await isShown()).toBe(true)
+
+  await write('Mochi hide')
+  expect(await isShown()).toBe(false)
+  expect(stored.get('isHidden')).toBe(true)
+  await $.session.start(begin)
+  await settle(clock)
+  expect(await isShown()).toBe(false)
+
+  await write('Mochi, where is my semicolon?')
+  expect(submitted).toEqual(['Mochi, where is my semicolon?'])
+  expect(asked.length).toBe(0)
+
+  await write('mochi cameback')
+  expect(await isShown()).toBe(true)
+  await run('hide')
+  expect(await isShown()).toBe(false)
+  await run('show')
+  expect(await isShown()).toBe(true)
+  expect(submitted.length).toBe(1)
+  expect(opened.length).toBe(0)
+  await cell.unmount()
+})
+
+type BoxEvents = { change: (e: { text: string; cursor: number; origin: { kind: 'engine' } }) => Promise<unknown> }
+
+test('a granted wish does not stay in the message box, and another draft does', async ($, on) => {
+  const { clock } = setUp(on, hatched())
+  const fills: string[] = []
+  on('prompt.change', (_, e) => ({ text: e.text }))
+  on('prompt.fill', (_, e) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  const putBack = async (text: string) => {
+    await ($.prompt as unknown as BoxEvents).change({ text, cursor: text.length, origin: { kind: 'engine' } })
+    await settle(clock)
+  }
+  await $.session.start(begin)
+  await settle(clock)
+
+  await putBack('Mochi hide')
+  await $.prompt.submit(typed('Mochi hide')).catch(() => undefined)
+  await putBack('a different draft')
+  expect(fills).toEqual([])
+  await putBack('Mochi hide')
+  expect(fills).toEqual([''])
+})
+
+test('a prompt or the command changes the size of a buddy', async ($, on) => {
+  const { clock, files, submitted } = setUp(on, withPip())
+  await $.session.start(begin)
+  await settle(clock)
+  const sizeIn = (file: string) => (JSON.parse(files[file]!) as Identity).size
+
+  await $.prompt.submit(typed('Mochi smaller please')).catch(() => undefined)
+  expect(sizeIn('identity.json')).toBe('medium')
+  await $.command.run({ command: 'better-buddy', args: 'tiny' } as never)
+  expect(sizeIn('identity.json')).toBe('tiny')
+  await $.prompt.submit(typed('make Pip small')).catch(() => undefined)
+  expect(sizeIn('friends/pip-pip-1/identity.json')).toBe('small')
+  expect(sizeIn('identity.json')).toBe('tiny')
+  expect(submitted.length).toBe(0)
+})
+
+test('with no buddy, a wish does not start an egg', async ($, on) => {
+  const { clock, spawned } = setUp(on, {})
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: 'hide' } as never)
+  await settle(clock)
+  expect(spawned.length).toBe(0)
+})
+
+test('the export writes one GLB file and one STL file', async ($, on) => {
+  const { clock, files } = setUp(on, hatched())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.press({ key: 'export' })
+  await settle(clock)
+  const saved = Object.keys(files).filter(name => name.includes('Downloads/mochi-'))
+  expect(saved.map(name => name.split('.').at(-1)).toSorted()).toEqual(['glb', 'stl'])
+  expect(await pane.find({ type: 'Text', text: /Saved ~\/Downloads\/mochi-/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('the GLB and STL files are well formed', () => {
+  const glb = buildGlb('Mochi', DUMPLING)
+  const view = new DataView(glb.buffer as ArrayBuffer)
+  const jsonBytes = view.getUint32(12, true)
+  const scene = JSON.parse(new TextDecoder().decode(glb.slice(20, 20 + jsonBytes)))
+  expect(view.getUint32(8, true)).toBe(glb.length)
+  expect(scene.meshes.length).toBe(DUMPLING.parts.length)
+  expect(scene.buffers[0].byteLength).toBe(glb.length - 28 - jsonBytes)
+
+  const stl = buildStl(DUMPLING)
+  expect(stl.length).toBe(84 + new DataView(stl.buffer as ArrayBuffer).getUint32(80, true) * 50)
+})
+
+test('buddies play everywhere, stay on the playground, and the void takes one away', () => {
+  let seed = 11
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const guests = ['a', 'b', 'c', 'd'].map(id => ({ id, stats: MOCHI.stats }))
+  const kinds = new Set<string>()
+  let world = welcomeGuests(openPlayground(4), guests, 4, random)
+
+  for (let tick = 0; tick < 6_000; tick += 1) {
+    world = playOneTick(world, null, random)
+    for (const { x, y, z, task } of world.players) {
+      kinds.add(task.kind === 'ride' ? task.station : task.kind)
+      expect(Math.abs(x) <= 4.01 && y >= 0 && y <= 1 && z >= 0 && z < 3).toBe(true)
+    }
+  }
+  expect([...kinds].toSorted()).toEqual(['chase', 'flee', 'go', 'kick', 'meet', 'nap', 'rest', 'slide', 'swing'])
+
+  world = welcomeGuests(sendToVoid(world, 'a', 'Bye!'), guests.slice(1), 4, random)
+  expect(world.players.length).toBe(4)
+  for (let tick = 0; tick < VANISH_TICKS; tick += 1) world = playOneTick(world, null, random)
+  expect(welcomeGuests(world, guests.slice(1), 4, random).players.map(({ id }) => id)).toEqual(['b', 'c', 'd'])
+})
+
+test('buddies walk around each other and do not walk for ever', () => {
+  let seed = 5
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const guests = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, stats: MOCHI.stats }))
+  const walked = new Map<string, number>()
+  let world = welcomeGuests(openPlayground(4.25), guests, 4.25, random)
+  let pairs = 0
+  let mixedPairs = 0
+
+  for (let tick = 0; tick < 5_000; tick += 1) {
+    world = playOneTick(world, null, random)
+    for (const { id, task } of world.players) walked.set(id, task.kind === 'go' ? (walked.get(id) ?? 0) + 1 : 0)
+    expect(Math.max(...walked.values()) < 400).toBe(true)
+
+    const onFoot = world.players.filter(({ task }) => task.kind !== 'ride')
+    onFoot.forEach((one, at) => onFoot.slice(at + 1).forEach(other => {
+      pairs += 1
+      if (Math.hypot(one.x - other.x, (one.y - other.y) * 3.75) < 0.6) mixedPairs += 1
+    }))
+  }
+  expect(mixedPairs / pairs < 0.005).toBe(true)
+})
+
+test('the playground never needs more color pairs than the terminal can keep', () => {
+  let seed = 3
+  const randomColor = () => (seed = (seed * 16807) % 2147483647) & 0xffffff
+  const pairs = new Set<string>()
+  const texts = ['█', '▀', '▌', '▛', 'M']
+
+  for (let at = 0; at < 4_000; at += 1) {
+    const { ink, paper } = limitColors({ text: texts[at % texts.length]!, ink: randomColor(), paper: randomColor() })
+    pairs.add(`${ink} ${paper}`)
+  }
+  expect(pairs.size > 500 && pairs.size <= 1_024).toBe(true)
+})
+
+test('a thrown ball always gets a catcher, and it comes back to the user', () => {
+  let seed = 21
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const guests = ['a', 'b', 'c', 'd'].map(id => ({ id, stats: MOCHI.stats }))
+  let world = welcomeGuests(openPlayground(4), guests, 4, random)
+
+  for (let round = 0; round < 40; round += 1) {
+    const isForOne = round % 2 === 0
+    const target = isForOne ? world.players[round % 4]! : { x: random() * 7 - 3.5, y: 0.3 + random() * 0.7 }
+    world = throwBall(world, target, isForOne ? ({ id }) => id === (target as { id: string }).id : isAwakeOnLawn)
+    const isAnyoneCalled = world.players.some(({ task }) => task.kind === 'fetch')
+    let catcherId: string | null = null
+    for (let tick = 0; tick < 160 && !catcherId; tick += 1) {
+      world = playOneTick(world, null, random)
+      catcherId = world.news.find(({ kind }) => kind === 'catch')?.playerId ?? null
+    }
+    expect((catcherId !== null) === isAnyoneCalled).toBe(true)
+    if (isForOne) expect(catcherId).toBe((target as { id: string }).id)
+    for (let tick = 0; tick < 13; tick += 1) world = playOneTick(world, null, random)
+    if (catcherId) expect(world.ball.y > 0.9).toBe(true)
+    for (let tick = 0; tick < 60; tick += 1) world = playOneTick(world, null, random)
+  }
+})
+
+test('a shaken apple falls, exactly one buddy eats it, and it grows again', () => {
+  let seed = 9
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const guests = ['a', 'b', 'c'].map(id => ({ id, stats: MOCHI.stats }))
+  let world = welcomeGuests(openPlayground(4), guests, 4, random)
+  expect(shakeAppleNear(world, 2, 0)).toBe(null)
+
+  for (const { x, z } of world.apples) world = shakeAppleNear(world, x, z)!
+  expect(world.apples.every(({ place }) => place === 'grass')).toBe(true)
+  let meals = 0
+  for (let tick = 0; tick < 400; tick += 1) {
+    world = playOneTick(world, null, random)
+    meals += world.news.filter(({ kind }) => kind === 'eat').length
+  }
+  expect(meals).toBe(3)
+  for (let tick = 0; tick < 320; tick += 1) world = playOneTick(world, null, random)
+  expect(world.apples.every(({ place }) => place === 'tree')).toBe(true)
+})
+
+test('a buddy that leaves becomes ash from the edge inward, until nothing is left', () => {
+  const picture = { columns: 6, rows: 6, samples: new Int32Array(144).map((_, at) => (at % 12 > 0 && at % 12 < 11 && at > 11 && at < 132 ? 0x2fc9a8 : EMPTY)) }
+  const solidAt = (tick: number) => burnAway(picture, tick).filter(paint => paint !== EMPTY).length
+  const flakesAt = (tick: number) => {
+    let flakes = 0
+    scatterAshes(picture, tick, () => (flakes += 1))
+    return flakes
+  }
+  const solids = Array.from({ length: ASH_TICKS + 1 }, (_, tick) => solidAt(tick))
+
+  expect(solids[0]).toBe(100)
+  expect(solids.every((solid, tick) => tick === 0 || solid <= solids[tick - 1]!)).toBe(true)
+  expect(solids[ASH_TICKS]).toBe(0)
+  expect(flakesAt(ASH_TICKS / 2) > 30).toBe(true)
+  expect(flakesAt(ASH_TICKS)).toBe(0)
+  const half = burnAway(picture, 18)
+  expect(half[12 * 6 + 5]).not.toBe(EMPTY)
+  expect(half[12 * 6 + 10]).toBe(EMPTY)
+})
+
+test('a buddy says goodbye on the playground before it leaves', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  for (const key of ['right', 'v', 'y']) {
+    await pane.key({ key, in: 'pad' })
+    await settle(clock)
+  }
+  expect(await wordsOnPlayground(pane)).toMatch(/Goodbye!|Bye!/)
+  expect(await pane.find({ type: 'Text', text: /^Goodbye, Pip\.$/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a screen update during the goodbye does not skip the void animation', async ($, on) => {
+  const { clock, disk } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await clock.advance(7_900)
+  expect(await pane.find({ type: 'Text', text: /^“.+”$/ })).toBeDefined()
+  await pane.key({ key: 'v', in: 'pad' })
+  await settle(clock)
+
+  let finishReading = () => {}
+  disk.onForget = () => {
+    disk.beforeRead = new Promise(resolve => (finishReading = resolve))
+  }
+  await pane.key({ key: 'y', in: 'pad' })
+  await settle(clock)
+  await clock.advance(200)
+  expect(await pane.find({ type: 'Text', text: /^“.+”$/ })).toBeUndefined()
+  finishReading()
+  await settle(clock)
+
+  expect(await wordsOnPlayground(pane)).toMatch(/Goodbye!|Bye!/)
+  await pane.unmount()
+})
+
+test('only the eggs and the bodies of rare and legendary buddies shine', () => {
+  const life = { ...startAct(newborn(), 'crack'), actTick: 34 }
+  const egg = unpackModel(buildCrackingEgg('water'))
+  const buddy = unpackModel(DUMPLING)
+  const partsOf = (rarity: Rarity) => hatchScene(life, CALM, 'water', rarity, egg, buddy).parts.length
+
+  expect(partsOf('uncommon')).toBe(partsOf('common'))
+  expect(partsOf('rare') > partsOf('common')).toBe(true)
+  expect(partsOf('legendary') > partsOf('rare')).toBe(true)
+  expect(sparksAround(shineOf('common'), 5)).toEqual([])
+  expect(sparksAround(shineOf('legendary'), 5).length > sparksAround(shineOf('rare'), 5).length).toBe(true)
+})
+
+const PALETTE = { main: ['#111111', '#222222'], second: '#333333', accent: '#444444', light: '#555555' }
+const TEST_STYLE = { palettes: Object.fromEntries(ELEMENT_NAMES.map(element => [element, PALETTE])), shared: { eye: '#666666', shine: '#777777', blush: '#888888' } }
+
+test('each animal has a template that works with each element', () => {
+  expect(SPECIES.map(([name]) => name).toSorted()).toEqual(SPECIES_NAMES.toSorted())
+
+  for (const species of [...SPECIES_NAMES, 'moon cat']) {
+    for (const element of ELEMENT_NAMES) {
+      const parts = designBuddy({ id: 'a1b2c3d4', species, element }, TEST_STYLE)!
+      const names = parts.map(({ name }) => name)
+      expect(['body', 'head', 'eye_left', 'eye_right'].every(name => names.includes(name))).toBe(true)
+      expect(names.filter(name => /_mark$/.test(name)).length).toBe(1)
+      expect(new Set(names).size).toBe(names.length)
+      expect(parts.every(({ color, shapes }) => /^#\d{6}$/.test(color) && shapes.length > 0 && !shapes.join().includes('NaN'))).toBe(true)
+    }
+  }
+  expect(designBuddy({ id: '1', species: 'chair', element: 'fire' }, TEST_STYLE)).toBe(null)
+})
+
+test('two buddies of one species are not equal, and one buddy is always the same', () => {
+  const draw = (id: string) => JSON.stringify(designBuddy({ id, species: 'fox kit', element: 'fire' }, TEST_STYLE))
+
+  expect(draw('00ff12aa')).toBe(draw('00ff12aa'))
+  expect(draw('00ff12aa')).not.toBe(draw('71c3d2e4'))
+})
+
+test('the ball key makes the selected buddy catch, and the card counts it', async ($, on) => {
+  const { clock } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'b', in: 'pad' })
+  await clock.advance(4_000)
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /^Mochi caught the ball/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Catches: 1$/ })).toBeDefined()
+  await clock.advance(9_000)
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /caught the ball/ })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a slow terminal gets fewer pictures, and the playground keeps its speed', async ($, on) => {
+  const { clock, terminal, blits } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  const portrait = async () => JSON.stringify(await pane.findAll({ type: 'Text', in: `portrait-${MOCHI.id}` }))
+  const countPortraits = async () => {
+    const pictures = new Set<string>()
+    for (let step = 0; step < 20; step += 1) {
+      await pane.advance(100)
+      pictures.add(await portrait())
+    }
+
+    return pictures.size
+  }
+  const usualPortraits = await countPortraits()
+
+  terminal.blitMs = 250
+  blits.length = 0
+  await pane.key({ key: 'b', in: 'pad' })
+  await clock.advance(4_000)
+  await settle(clock)
+  expect(blits.length <= 12).toBe(true)
+  expect(await pane.find({ type: 'Text', text: /Catches: 1$/ })).toBeDefined()
+  expect((await countPortraits()) < usualPortraits / 2).toBe(true)
   await pane.unmount()
 })
 
@@ -341,6 +987,37 @@ test('it looks around but never spins', () => {
   expect(widest < 1).toBe(true)
 })
 
+const NEW_FIDGETS: readonly Act[] = ['sneeze', 'butterfly', 'doze']
+
+test('it sneezes, watches a butterfly and almost sleeps beside the prompt, but not on the playground', () => {
+  const fidgetsIn = (situation: Situation) => {
+    const seen = new Set<Act | null>()
+    for (let turn = 0; turn < 500; turn += 1) seen.add(liveOneTick({ ...newborn(), nextFidget: 0 }, situation).act)
+
+    return NEW_FIDGETS.filter(act => seen.has(act))
+  }
+
+  expect(fidgetsIn(CALM)).toEqual(NEW_FIDGETS)
+  expect(fidgetsIn({ ...CALM, isOnPlayground: true })).toEqual([])
+})
+
+test('each new idle move shows its signs in the picture and then stops', () => {
+  const parts = unpackModel(DUMPLING)
+  for (const act of NEW_FIDGETS) {
+    let life = { ...startAct(newborn(), act), nextFidget: Infinity }
+    let signs = 0
+    for (let tick = 0; tick < ACT_TICKS[act]; tick += 1) {
+      const glyphs = glyphsOf(life, 'fire')
+      signs += glyphs.length
+      expect(glyphs.every(({ x, y }) => x >= 0 && x < 1 && y >= 0 && y < 1)).toBe(true)
+      expect(parts.map(placeParts(life, CALM)(parts)).flat().every(Number.isFinite)).toBe(true)
+      life = liveOneTick(life, CALM)
+    }
+    expect(signs > 0).toBe(true)
+    expect(life.act).toBe(null)
+  }
+})
+
 test('it looks at the message box while the user types', () => {
   let life = newborn()
   for (let tick = 0; tick < 60; tick += 1) life = liveOneTick(life, { ...CALM, isTyping: true })
@@ -357,6 +1034,71 @@ test('it sleeps when nothing happens, and activity wakes it', () => {
   expect(liveOneTick(life, { ...CALM, isTyping: true }).isAsleep).toBe(false)
 })
 
+test('a second pet beside the prompt keeps its place, and the buddy goes to the right of it', async ($, on) => {
+  setUp(on, hatched())
+  const orders: (readonly string[])[] = []
+  on('ui.render', { component: 'BesidePromptList' }, (_, e) => {
+    orders.push(e.props.plugins)
+    return { type: 'engine', ref: 0 } as never
+  })
+  for (const plugins of [['better-buddy', 'buddy'], ['buddy', 'better-buddy'], ['buddy'], ['better-buddy']]) {
+    await $.ui.render({ component: 'BesidePromptList', surface: 'terminal', props: { plugins } } as never)
+  }
+  expect(orders).toEqual([['buddy', 'better-buddy'], ['buddy', 'better-buddy'], ['buddy'], ['better-buddy']])
+})
+
+test('a calm buddy draws less often than an active one', () => {
+  expect(ticksPerDrawing(startAct(newborn(), 'dance'), CALM)).toBe(1)
+  expect(ticksPerDrawing(newborn(), { ...CALM, pointer: { x: 0.5, y: 0.5 } })).toBe(1)
+  expect(ticksPerDrawing(newborn(), CALM)).toBe(2)
+  expect(ticksPerDrawing({ ...newborn(), isAsleep: true }, CALM)).toBe(4)
+})
+
+test('names stay different, also with more buddies than names', () => {
+  const taken: string[] = []
+  for (let hatch = 0; hatch < 200; hatch += 1) taken.push(pickFreeName('Mochi', taken, Math.random))
+  expect(new Set(taken.map(name => name.toLowerCase())).size).toBe(200)
+})
+
+test('a name is safe for files, for prompts and for the screen', () => {
+  expect(cleanName('  Sir   Pip  ')).toBe('Sir Pip')
+  expect(cleanName('../../Gülü*.json')).toBe('Gülüjson')
+  expect(cleanName('a name that is much too long')?.length).toBe(16)
+  for (const empty of ['', '   ', 'x', '***', "-'-"]) expect(cleanName(empty)).toBeNull()
+})
+
+test('a buddy keeps its new name in one place, and two buddies cannot have one name', async ($, on) => {
+  const { clock, files } = setUp(on, withPip())
+  const pane = await openPlaygroundPane($, clock)
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  await pane.key({ key: 'r', in: 'pad' })
+  await settle(clock)
+
+  await pane.input({ key: 'name', text: 'mochi' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /You have a buddy with the name mochi/ })).toBeDefined()
+  expect(nameIn(files['friends/pip-pip-1/identity.json'])).toBe('Pip')
+
+  await pane.input({ key: 'name', text: 'Sir Pip' })
+  await settle(clock)
+  expect(nameIn(files['friends/pip-pip-1/identity.json'])).toBe('Sir Pip')
+  expect(await wordsOnPlayground(pane)).toContain('Sir Pip')
+  expect(await pane.find({ key: 'name' })).toBeUndefined()
+
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  await pane.key({ key: 'left', in: 'pad' })
+  await settle(clock)
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  expect(nameIn(files['identity.json'])).toBe('Mochi')
+  expect(Object.keys(files).filter(name => name.includes('pip-1/identity.json'))).toEqual(['friends/pip-pip-1/identity.json'])
+  await pane.unmount()
+})
+
 test('a line from the model is short and clean', () => {
   expect(cleanLine('"Hello there."\nmore')).toBe('Hello there.')
   expect(cleanLine('-')).toBe(null)
@@ -370,11 +1112,12 @@ test('each car has a body, two eyes and four wheels that turn only while it driv
     const parts = unpackModel(model)
     const wheel = parts.find(({ joint }) => joint === 'wheel_fl')!
     const life = { ...newborn(), tick: 5 }
-    const placeWheel = (isWorking: boolean) => placeParts(life, { ...CALM, kind: 'car', isWorking })(parts)(wheel)
+    const placeWheel = (isWorking: boolean, stride = 0) => placeParts(life, { ...CALM, kind: 'car', isWorking, stride })(parts)(wheel)
 
     expect(new Set(parts.map(({ joint }) => joint)).size).toBe(7)
     expect(isPackedModel(model)).toBe(true)
     expect(placeWheel(true)[9]).not.toBe(placeWheel(false)[9])
+    expect(placeWheel(false, 1)[9]).not.toBe(placeWheel(false)[9])
   }
 })
 
@@ -390,19 +1133,25 @@ for (const kind of ['car', 'muse', 'imp']) test(`a ${kind} egg opens at once, wi
   expect((JSON.parse(files['egg/identity.json']!) as Identity).kind).toBe(kind)
 })
 
-test('the shelf offers a car egg and a WTF egg, and the WTF egg goes to the hatcher', async ($, on) => {
+test('the playground offers a car egg and a WTF egg, and the WTF egg goes to the hatcher', async ($, on) => {
   const { clock, spawned, files } = setUp(on, hatched())
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
   const pane = await $.ui.mount(PANE)
-  expect(await pane.find({ type: 'Text', text: /Car egg/ })).toBeDefined()
+  for (const key of ['right', 'right']) {
+    await pane.key({ key, in: 'pad' })
+    await settle(clock)
+  }
+  expect(await wordsOnPlayground(pane)).toContain('+ Car egg')
 
-  await pane.key({ key: 'left', in: 'stage' })
-  await settle(clock)
+  for (const key of ['left', 'left', 'left']) {
+    await pane.key({ key, in: 'pad' })
+    await settle(clock)
+  }
   expect(await pane.find({ type: 'Text', text: /^A WTF egg$/ })).toBeDefined()
-  await pane.key({ key: 'return', in: 'stage' })
+  await pane.key({ key: 'return', in: 'pad' })
   await settle(clock)
 
   expect(spawned).toEqual(['better-buddy:hatcher'])
@@ -410,10 +1159,24 @@ test('the shelf offers a car egg and a WTF egg, and the WTF egg goes to the hatc
   await pane.unmount()
 })
 
+test('a car plays on the playground, and a taken car name becomes a different car name', async ($, on) => {
+  const car = { ...rollIdentity(() => 0.5, 0, 'car'), name: 'Turbo' }
+  const { clock } = setUp(on, { 'identity.json': JSON.stringify(car), 'model.json': JSON.stringify(buildCar(car)) })
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+
+  expect(await wordsOnPlayground(pane)).toContain('Turbo')
+  expect(pickFreeName('Turbo', ['Turbo'], () => 0, 'car')).toBe('Bolt')
+  await pane.unmount()
+})
+
 test('a WTF buddy swears at errors, and a creature does not', () => {
   expect(KINDS.wtf.lines!.error).toContain(pickLine('error', { ...MOCHI, kind: 'wtf' })!)
   expect(KINDS.wtf.lines!.error).not.toContain(pickLine('error', MOCHI)!)
-  expect(describeSelf({ ...MOCHI, kind: 'wtf' }, { pets: 0, turns: 0, lastSeenAt: 0 })).toContain('swear')
+  expect(describeSelf({ ...MOCHI, kind: 'wtf' }, { pets: 0, turns: 0, catches: 0, apples: 0, lastSeenAt: 0 })).toContain('swear')
 })
 
 test('the muse takes her headphones off and raises one brow at an error', () => {
@@ -428,7 +1191,7 @@ test('the muse takes her headphones off and raises one brow at an error', () => 
 })
 
 test('the imp and the muse argue when they meet', async $ => {
-  const [, answer] = await inventTalk($, { ...MOCHI, kind: 'imp' }, { ...MOCHI, kind: 'muse' }, 0, false)
+  const [, answer] = await inventTalk($ as never, { ...MOCHI, kind: 'imp' }, { ...MOCHI, kind: 'muse' }, 0, false)
 
   expect(['Nobody pushes on Friday.', 'Tests are for professionals.', 'Out. Now.']).toContain(answer)
 })

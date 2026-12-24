@@ -74,7 +74,7 @@ export const isPackedModel = (value: unknown): value is PackedModel => {
 const RINGS = 14
 const SIDES = 18
 
-const blob = (name: string, color: string, center: Vector, radii: Vector, taper = 0): PackedPart => {
+export const blob = (name: string, color: string, center: Vector, radii: Vector, taper = 0): PackedPart => {
   const vertices: number[] = []
   const triangles: number[] = []
 

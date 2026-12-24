@@ -1,6 +1,6 @@
 {
   "name": "better-buddy",
-  "description": "Better Buddy: a living 3D pet for Claude Code.",
+  "description": "Better Buddy: a 3D virtual pet for Claude Code.",
   "owner": { "name": "Hikmat" },
-  "plugins": [{ "name": "better-buddy", "source": "./", "description": "A living 3D pet beside your Claude Code prompt." }]
+  "plugins": [{ "name": "better-buddy", "source": "./", "description": "A 3D virtual pet for Claude Code. Hatch a terminal buddy with its own creature, personality and voice." }]
 }

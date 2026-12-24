@@ -1,10 +1,11 @@
-import type { Element } from '../types'
+import type { Element, Rarity } from '../types'
 import { ACT_TICKS, glyphsOf, placeParts, REVEAL_TICK, rise } from './behavior'
 import type { Life, Situation } from './behavior'
 import { sparkOf } from './elements'
 import { around, chain, IDENTITY, move, rollBy, stretch, yawBy } from './matrix'
 import type { Matrix, Vector } from './matrix'
 import type { Part } from './mesh'
+import { placeRays, raysOf, shineOf, sparksAround } from './rarity'
 import type { Glyph } from './render'
 
 const CRACK_STARTS: Readonly<Record<string, number>> = { crack1: 6, crack2: 16, crack3: 25 }
@@ -12,6 +13,7 @@ const OPEN_TICK = 31
 const JOLT_TICKS = 6
 const FLASH_TICKS = 2
 const CUP_REST_TICKS = 7
+const RAY_FADE_TICKS = 12
 const EGG_TURN = -0.196
 const EGG_CENTER: Vector = [0, 0, 0.42]
 const LID_HINGE: Vector = [-0.3, 0, 0.46]
@@ -64,7 +66,23 @@ const placeCrackingEgg = (tick: number) => {
   return ({ joint }: Part) => chain(root, placeEggPart(joint, tick))
 }
 
-export const hatchScene = (life: Life, situation: Situation, element: Element | null, egg: readonly Part[], buddy: readonly Part[]) => {
+const raySizeAt = (tick: number) => share(tick, 0, OPEN_TICK) * (1 - share(tick, ACT_TICKS.crack - RAY_FADE_TICKS, ACT_TICKS.crack - 1))
+
+export const hatchScene = (life: Life, situation: Situation, element: Element | null, rarity: Rarity | null, egg: readonly Part[], buddy: readonly Part[]) => {
+  const shine = shineOf(rarity)
+  const rays = raysOf(shine)
+  const rayParts = new Set(rays)
+  const rayPlace = placeRays(life.actTick, raySizeAt(life.actTick))
+  const scene = hatchWithoutShine(life, situation, element, egg, buddy)
+
+  return {
+    parts: [...rays, ...scene.parts],
+    place: (part: Part) => (rayParts.has(part) ? rayPlace : scene.place(part)),
+    glyphs: [...scene.glyphs, ...sparksAround(shine, life.actTick)],
+  }
+}
+
+const hatchWithoutShine = (life: Life, situation: Situation, element: Element | null, egg: readonly Part[], buddy: readonly Part[]) => {
   const tick = life.actTick
   const placeEgg = placeCrackingEgg(tick)
 
