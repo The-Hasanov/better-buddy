@@ -66,8 +66,11 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const blits: string[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
-  const terminal = { sessionId: 'session-1', blitMs: 0, isHatcherStopped: false }
-  on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
+  const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, hatcher: { status: 'running', taskStatus: 'running' } }
+  on('store.get', (_, e) => {
+    if (e.key === 'isHidden') terminal.wakes += 1
+    return { value: stored.get(e.key) } as never
+  })
   on('store.set', (_, e) => {
     stored.set(e.key, e.value)
     return { value: undefined } as never
@@ -130,7 +133,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   })
   on('ui.focus', { plugin: '*' }, () => ({ value: {} }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
-  on('agent.list', () => ({ value: spawned.map(type => ({ type, taskStatus: terminal.isHatcherStopped ? 'killed' : 'running' })) }) as never)
+  on('agent.list', () => ({ value: spawned.map(type => ({ type, ...terminal.hatcher })) }) as never)
   on('agent.spawn', (_, e) => {
     spawned.push((e as unknown as { subagent_type: string }).subagent_type)
     return { model: 'test', agentId: 'hatcher-1' }
@@ -347,6 +350,135 @@ test('a new egg waits beside the prompt, and the full screen shows a hatchling w
   await cell.unmount()
 })
 
+const STOPPED = { status: 'killed', taskStatus: 'killed' }
+const DAMAGED = '{"version":1,'
+const eggBeside = (id: string) => ({ ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id, name: 'Nori' }) })
+const selectEgg = async (pane: { key: (press: { key: string; in: string }) => Promise<unknown> }, clock: Parameters<typeof settle>[0]) => {
+  await pane.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+}
+
+test('a damaged friend file does not stop the buddy, the other friends or the commands', async ($, on) => {
+  const { clock, stored, terminal } = setUp(on, { ...withPip(), 'friends/broken-x/identity.json': JSON.stringify({ ...MOCHI, id: 'x', name: 'Broken' }), 'friends/broken-x/model.json': DAMAGED })
+  const pane = await openPlaygroundPane($, clock)
+  expect(await wordsOnPlayground(pane)).toContain('Pip')
+  await pane.unmount()
+
+  const cell = await $.ui.mount(CELL)
+  for (let step = 0; step < 20; step += 1) await clock.advance(50)
+  expect(terminal.wakes).toBe(1)
+  await $.command.run({ command: 'better-buddy', args: 'hide' } as never)
+  expect(stored.get('isHidden')).toBe(true)
+  await cell.unmount()
+})
+
+test('a damaged current buddy causes no loop and no egg, and the command wakes it after the repair', async ($, on) => {
+  const { clock, files, spawned, terminal } = setUp(on, { ...hatched(), 'identity.json': DAMAGED })
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  for (let step = 0; step < 20; step += 1) await clock.advance(50)
+  expect(terminal.wakes).toBe(1)
+
+  const answer = await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  expect(JSON.stringify(answer)).toContain('damaged')
+  expect(files['identity.json']).toBe(DAMAGED)
+  expect('egg/identity.json' in files).toBe(false)
+  expect(spawned.length).toBe(0)
+
+  Object.assign(files, hatched())
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  await cell.unmount()
+})
+
+test('a late error of an old session does not wake the new session again', async ($, on) => {
+  const { clock, disk, terminal } = setUp(on, hatched())
+  let failOldRead = (_: Error) => {}
+  disk.beforeRead = new Promise((_, reject) => {
+    failOldRead = reject
+  })
+  await $.session.start(begin)
+  await settle(clock)
+  disk.beforeRead = Promise.resolve()
+  terminal.sessionId = 'session-2'
+  const cell = await $.ui.mount(CELL)
+  await settle(clock)
+  expect(terminal.wakes).toBe(2)
+
+  failOldRead(new Error('too late'))
+  for (let step = 0; step < 10; step += 1) await clock.advance(50)
+  await $.command.run({ command: 'better-buddy', args: 'tiny' } as never)
+  await settle(clock)
+  expect(terminal.wakes).toBe(2)
+  await cell.unmount()
+})
+
+test('a hatcher that waits for its own work is not a stopped hatcher', async ($, on) => {
+  const { clock, spawned, toasts, terminal } = setUp(on, eggBeside('nori'))
+  const pane = await openPlaygroundPane($, clock)
+  await selectEgg(pane, clock)
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  terminal.hatcher = { status: 'waiting', taskStatus: 'completed' }
+  const cell = await $.ui.mount(CELL)
+  await clock.advance(6_100)
+  await settle(clock)
+
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
+  expect(toasts.filter(text => text.includes('The egg stopped')).length).toBe(0)
+  expect(spawned.length).toBe(1)
+  await cell.unmount()
+  await pane.unmount()
+})
+
+test('an egg whose stopped hatcher works again comes back beside the prompt', async ($, on) => {
+  const { clock, terminal } = setUp(on, eggBeside('nori'))
+  const pane = await openPlaygroundPane($, clock)
+  await selectEgg(pane, clock)
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  terminal.hatcher = STOPPED
+  await clock.advance(2_100)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+
+  terminal.hatcher = { status: 'running', taskStatus: 'running' }
+  await clock.advance(2_100)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
+  await cell.unmount()
+  await pane.unmount()
+})
+
+test('an egg that grows in a different session gets no second hatcher, until that session stops', async ($, on) => {
+  const { clock, spawned, stored } = setUp(on, eggBeside('nori'))
+  const beat = () => stored.set('eggPulse', { eggId: 'nori', sessionId: 'session-9', at: clock.now() })
+  beat()
+  const pane = await openPlaygroundPane($, clock)
+  await selectEgg(pane, clock)
+  expect(await pane.find({ type: 'Text', text: /grows in a different session/ })).toBeDefined()
+  await pane.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  expect(spawned.length).toBe(0)
+
+  await pane.unmount()
+
+  await clock.advance(15_000)
+  await settle(clock)
+  const later = await openPlaygroundPane($, clock)
+  await selectEgg(later, clock)
+  expect(await later.find({ type: 'Text', text: /does not grow now/ })).toBeDefined()
+  await later.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  expect(spawned.length).toBe(1)
+  expect((stored.get('eggPulse') as { sessionId: string }).sessionId).toBe('session-1')
+  await later.unmount()
+})
+
 test('the command never starts an egg when a buddy is on the disk, also when the plugin did not wake', async ($, on) => {
   const { clock, spawned, opened, files } = setUp(on, hatched())
   await $.command.run({ command: 'better-buddy', args: '' } as never)
@@ -386,7 +518,7 @@ test('when the hatcher stops, the buddy comes back beside the prompt, and Enter 
   await settle(clock)
   expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
 
-  terminal.isHatcherStopped = true
+  terminal.hatcher = STOPPED
   await clock.advance(2_100)
   await settle(clock)
   expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
@@ -397,7 +529,7 @@ test('when the hatcher stops, the buddy comes back beside the prompt, and Enter 
   const again = await openPlaygroundPane($, clock)
   await again.key({ key: 'right', in: 'pad' })
   await settle(clock)
-  expect(await again.find({ type: 'Text', text: /does not grow in this session/ })).toBeDefined()
+  expect(await again.find({ type: 'Text', text: /does not grow now/ })).toBeDefined()
   await again.key({ key: 'return', in: 'pad' })
   await settle(clock)
   expect(spawned.length).toBe(2)

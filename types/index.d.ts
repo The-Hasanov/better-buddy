@@ -31,6 +31,7 @@ export type PackedModel = { version: 1; id: string; unit: number; parts: PackedP
 export type Act = 'wave' | 'joy' | 'startle' | 'listen' | 'cuddle' | 'giggle' | 'stretch' | 'dance' | 'hatch' | 'wobble' | 'crack' | 'farewell' | 'sneeze' | 'butterfly' | 'doze'
 export type Cue = { id: number; act: Act }
 export type Visit = { guest: Identity; line: { speaker: 'guest' | 'host'; text: string } | null }
+export type EggWork = 'here' | 'elsewhere' | 'none'
 export type Scene = 'crack' | 'reveal' | 'playground'
 export type Stage = { scene: Scene; buddyId: string; isVoidAsked?: boolean; isNaming?: boolean; news?: string }
 
@@ -43,7 +44,7 @@ declare module 'claude-code' {
       isTyping: boolean
       egg: Identity | null
       isEggReady: boolean
-      isEggWarm: boolean
+      eggWork: EggWork
       isGiftHere: boolean
       stage: Stage | null
       buddies: Identity[]

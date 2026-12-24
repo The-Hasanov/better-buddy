@@ -97,7 +97,7 @@ async function friendFolders($: EngineInterface) {
 
 export async function readAllBuddies($: EngineInterface): Promise<Buddy[]> {
   const current = await readCurrentBuddy($)
-  const friends = await Promise.all((await friendFolders($)).map(name => readBuddy($, `${FRIENDS}/${name}/`)))
+  const friends = await Promise.all((await friendFolders($)).map(name => readBuddy($, `${FRIENDS}/${name}/`).catch(() => null)))
   const known = new Map<string, Buddy>()
 
   for (const buddy of [current, ...friends]) if (buddy && !known.has(buddy.identity.id)) known.set(buddy.identity.id, buddy)
