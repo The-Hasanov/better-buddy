@@ -109,10 +109,18 @@ async function placesOfFriend($: EngineInterface, id: string) {
   return (await friendFolders($)).filter(name => name.endsWith(`-${id}`)).map(name => `${FRIENDS}/${name}/`)
 }
 
+async function placesOf($: EngineInterface, id: string) {
+  const isBesidePrompt = (await readCurrentBuddy($))?.identity.id === id
+
+  return [...(isBesidePrompt ? [BESIDE_PROMPT] : []), ...(await placesOfFriend($, id))]
+}
+
 export async function saveIdentity($: EngineInterface, identity: Identity) {
-  const isBesidePrompt = (await readCurrentBuddy($))?.identity.id === identity.id
-  const places = [...(isBesidePrompt ? [BESIDE_PROMPT] : []), ...(await placesOfFriend($, identity.id))]
-  for (const place of places) await writeIdentity($, place, identity)
+  for (const place of await placesOf($, identity.id)) await writeIdentity($, place, identity)
+}
+
+export async function saveBuddy($: EngineInterface, buddy: Buddy) {
+  for (const place of await placesOf($, buddy.identity.id)) await writeBuddy($, place, buddy)
 }
 
 export async function banishBuddy($: EngineInterface, id: string): Promise<Buddy | null> {

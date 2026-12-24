@@ -39,11 +39,11 @@ const SHUT = 0.2
 const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
 const CAR_TURN = -0.4
+const CAR_GAZE = 0.12
 const WHEEL_SPEED = 0.45
 const HEADPHONES_DROP = 0.2
 const BROW_RISE = 0.045
 const SMOKE = '#a8a8b0'
-const CURSE = '#ff5a4a'
 const STRIDE_SPEED = 0.9
 const WAVE_LENGTH = 0.6
 const BEHIND_HEAD = 0.14
@@ -326,6 +326,7 @@ export const placeParts = (life: Life, situation: Situation) => {
   const pose = poseOf(life, situation)
   const wide = pose.size * (1 + pose.squash / 2)
   const root = chain(move(0, 0, pose.hop), yawBy(pose.turn), rollBy(pose.lean), stretch(wide, wide, pose.size * (1 - pose.squash)))
+  const windshieldOpen = pose.eyeOpen < 0.5 ? 0 : Math.min(1, pose.eyeOpen)
   const pivots = new Map<string, Matrix>()
 
   const turnFor = (joint: string): Matrix => {
@@ -341,6 +342,8 @@ export const placeParts = (life: Life, situation: Situation) => {
     if (joint.startsWith('leg')) return pitchBy(side * pose.step)
     if (joint === 'arm_left') return raiseArm(-pose.armLeft)
     if (joint === 'arm_right') return raiseArm(pose.armRight)
+    if (joint === 'eye') return stretch(1, 1, windshieldOpen)
+    if (joint === 'pupil') return chain(move(pose.headTurn * CAR_GAZE, 0, 0), stretch(1, 1, windshieldOpen))
     if (joint.startsWith('eye')) return stretch(EYE_SIZE, 1.15, EYE_SIZE * pose.eyeOpen)
 
     return IDENTITY
@@ -394,7 +397,6 @@ export const glyphsOf = (life: Life, element: Element | null, { kind, isWorking 
   if (life.act === 'joy' || life.act === 'hatch') return rise(glyph, color, life.actTick, [[0.1, 0.4, 0], [0.9, 0.35, 2], [0.2, 0.24, 6], [0.8, 0.24, 10]])
   if (life.act === 'dance') return rise('♪', SPARK, life.actTick % 18, [[0.12, 0.35, 0], [0.88, 0.3, 6]])
   if (life.act === 'startle' && kind === 'car') return rise('●', SMOKE, life.actTick, [[0.2, 0.5, 0], [0.28, 0.42, 2], [0.14, 0.4, 4]])
-  if (life.act === 'startle' && kind === 'wtf') return ['#', '@', '!', '%'].map((text, index) => ({ text, color: CURSE, x: 0.7 + index * 0.08, y: 0.12 }))
   if (life.act === 'startle') return [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }]
   if (life.act === 'listen') return [{ text: '?', color: SLEEPY, x: 0.86, y: 0.14 }]
   if (life.act === 'sneeze') return sneezeSparks(glyph, color, life.actTick)

@@ -50,7 +50,7 @@ export const unpackModel = ({ unit, parts }: PackedModel): Part[] =>
 
     return {
       joint: jointOf(name),
-      isGlowing: name.startsWith('eye') || name === 'glow',
+      isGlowing: name.startsWith('eye') || name.startsWith('pupil') || name === 'glow',
       color: parseColor(color),
       pivot: pivot.map(value => value / unit) as unknown as Vector,
       positions,

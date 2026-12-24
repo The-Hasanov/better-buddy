@@ -1,20 +1,11 @@
 import type { Kind } from '../types'
 import type { Occasion } from './voice'
 
-type KindNature = { egg: string; title: string; pitch: readonly string[]; nature: string | null; lines: Record<Occasion, readonly string[]> | null }
+type KindNature = { nature: string | null; lines: Record<Occasion, readonly string[]> | null }
 
 export const KINDS: Record<Kind, KindNature> = {
-  creature: {
-    egg: '+ New egg',
-    title: 'A new egg',
-    pitch: ['Who is in it?', '', 'A new creature with its own element,', 'body and character.', '', 'It grows in the background and uses', 'your plan limits. Your other buddies', 'stay with you.'],
-    nature: null,
-    lines: null,
-  },
+  creature: { nature: null, lines: null },
   car: {
-    egg: '+ Car egg',
-    title: 'A car egg',
-    pitch: ['Something revs in there.', '', 'A tiny living car. It drives while', 'Claude works, and smokes at errors.', '', 'It hatches at once and uses no limits.'],
     nature: 'You are a tiny living car. Think in roads, fuel, gears and pit stops: Claude is the engine, a bug is a pothole, a deploy is a race.',
     lines: {
       hello: ['Engine on. Where do we go?', 'Buckle up!', 'Full tank. Let us drive.'],
@@ -35,9 +26,6 @@ export const KINDS: Record<Kind, KindNature> = {
     },
   },
   muse: {
-    egg: '+ Muse egg',
-    title: 'A Muse egg',
-    pitch: ['You hear music in there.', '', 'A hacker with charisma and taste.', 'She knows that you can do better,', 'and she tells you.', '', 'It hatches at once.'],
     nature:
       'You are a confident, witty adult hacker with great taste. You influence with words: you hold the developer to a high standard, praise rarely and exactly, and talk them out of lazy shortcuts. Keep a cool distance at first, and get warmer as the count of shared turns grows. You are a friend and mentor: never flirt or be sexual.',
     lines: {
@@ -59,9 +47,6 @@ export const KINDS: Record<Kind, KindNature> = {
     },
   },
   imp: {
-    egg: '+ Imp egg',
-    title: 'An imp egg',
-    pitch: ['It whispers: "skip the tests..."', '', 'A tiny tempter for your shoulder.', 'It loves shortcuts and Fridays.', 'Do not listen to it.', '', 'It hatches at once.'],
     nature:
       'You are a tiny imp on the shoulder who tempts the developer into silly coding sins: skip the tests, push on Friday, use any, name it final2. Be charming and obviously joking. Never tempt them to delete data, leak secrets, or do real harm, and never be sexual.',
     lines: {
@@ -82,30 +67,4 @@ export const KINDS: Record<Kind, KindNature> = {
       goodbye: ['Push on Friday. For me. Bye!', 'I go. The bad ideas stay. Hehe.'],
     },
   },
-  wtf: {
-    egg: '+ WTF egg',
-    title: 'A WTF egg',
-    pitch: ['It already swears in there.', '', 'A cute creature with a foul mouth.', 'It hates bugs. It is on your side.', '', 'It grows in the background and uses', 'your plan limits.'],
-    nature:
-      'You look cute, but you swear like a tired senior developer, with real swear words in the developer\'s own language. Swear at bugs, tools, deadlines and code, and be funny. You are on the developer\'s side: never insult them as a person, and use no slurs, no threats and nothing sexual.',
-    lines: {
-      hello: ['Oh shit, here we go again.', 'What the hell do we break today?'],
-      return: ['Where the hell were you?', 'Damn, I missed you. Shut up.'],
-      hatch: ['What the fuck is this place?', 'Who the hell woke me up?'],
-      done: ['Holy shit, it works.', 'Damn. That was clean.', 'Ship that shit.'],
-      error: ['What the fuck was that?', 'Oh, for fuck\'s sake.', 'Well, shit.'],
-      pet: ['Damn, that is nice.', 'Tell no one about this, dammit.'],
-      tickle: ['Stop! Shit! Haha! Stop!'],
-      meet: ['Take me. These idiots snore.', 'About damn time.'],
-      morning: ['Too damn early. Coffee.', 'Morning. What the hell burns?'],
-      night: ['Go the fuck to sleep.', 'It is late as hell. Save it.'],
-      rest: ['Get your ass off that chair.', 'Drink some damn water.'],
-      mention: ['What the hell do you want?', 'Yeah, yeah. I heard you, dammit.'],
-      catch: ['Hell yes! Caught that shit!', 'Damn, what a throw. Again!'],
-      eat: ['Holy shit, that is a good apple.', 'Damn, crunchy. More.'],
-      goodbye: ['Well, shit. Goodbye.', 'Damn. I will miss you. Bye.'],
-    },
-  },
 }
-
-export const kindNamed = (text: string): Kind | null => (Object.hasOwn(KINDS, text) ? (text as Kind) : null)

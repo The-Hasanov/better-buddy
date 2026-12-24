@@ -1,5 +1,5 @@
 import type { Identity, Kind, Rarity } from '../types'
-import { CARS } from './car'
+import { CARS, PAINT_NAMES } from './car'
 import { IMPS, MUSES } from './characters'
 import { ELEMENT_NAMES, ELEMENTS } from './elements'
 
@@ -53,11 +53,19 @@ const NAMES = ['Mochi', 'Pip', 'Biscuit', 'Nori', 'Pudding', 'Tofu', 'Waffle', '
   'Suki', 'Bao', 'Cocoa', 'Peanut', 'Pickle', 'Muffin', 'Ginger', 'Truffle', 'Toffee', 'Basil', 'Cookie', 'Figaro', 'Hazel', 'Kumo', 'Luna', 'Momo', 'Nugget', 'Oreo', 'Poppy', 'Quill',
   'Rumble', 'Sesame', 'Taro', 'Udon', 'Velvet', 'Wasabi', 'Yuzu', 'Zuzu', 'Acorn', 'Bubbles', 'Comet', 'Doodle', 'Echo', 'Fidget', 'Gizmo', 'Hopper', 'Inky', 'Jelly', 'Koko', 'Lychee']
 const CAR_NAMES = ['Turbo', 'Bolt', 'Rusty', 'Nitro', 'Clutch', 'Diesel', 'Beep', 'Piston', 'Skid', 'Hubcap']
-const WTF_NAMES = ['Grumble', 'Rant', 'Havoc', 'Snark', 'Gremlin', 'Fury', 'Bonkers', 'Mayhem', 'Crank', 'Spite']
 const MUSE_NAMES = ['Nova', 'Vega', 'Raven', 'Trinity', 'Lyra', 'Echo', 'Onyx', 'Zoe', 'Indigo', 'Storm']
 const IMP_NAMES = ['Fizz', 'Scamp', 'Ember', 'Jinx', 'Rascal', 'Cinder', 'Whisper', 'Loki', 'Trick', 'Smirk']
-const NAMES_OF: Record<Kind, readonly string[]> = { creature: NAMES, car: CAR_NAMES, muse: MUSE_NAMES, imp: IMP_NAMES, wtf: WTF_NAMES }
-const SPECIES_OF: Record<Kind, readonly (readonly [string, string])[]> = { creature: SPECIES, car: CARS, muse: MUSES, imp: IMPS, wtf: SPECIES }
+const NAMES_OF: Record<Kind, readonly string[]> = { creature: NAMES, car: CAR_NAMES, muse: MUSE_NAMES, imp: IMP_NAMES }
+
+type Origin = 'egg' | 'gift'
+type Candidate = { species: string; look: string; kind: Kind }
+
+const candidatesOf = (kind: Kind, list: readonly (readonly [string, string])[]) => list.map(([species, look]): Candidate => ({ species, look, kind }))
+const CANDIDATES: Record<Origin, readonly Candidate[]> = {
+  egg: [...candidatesOf('creature', SPECIES), ...candidatesOf('muse', MUSES), ...candidatesOf('imp', IMPS)],
+  gift: candidatesOf('car', CARS),
+}
+
 const SHORTEST_NAME = 2
 const LONGEST_NAME = 16
 const TRAITS = ['playful', 'shy', 'proud', 'dreamy', 'nosy', 'brave', 'sleepy', 'dramatic', 'gentle', 'stubborn', 'cheerful', 'clever', 'clumsy', 'loyal', 'sarcastic', 'poetic']
@@ -103,8 +111,8 @@ export const cleanName = (text: string) => {
   return name.length >= SHORTEST_NAME && /[\p{L}\p{N}]{2}/u.test(name) ? name : null
 }
 
-export const rollIdentity = (random: Random, now: number, kind: Kind = 'creature'): Identity => {
-  const [species, look] = pick(SPECIES_OF[kind], random)
+export const rollIdentity = (random: Random, now: number, origin: Origin = 'egg'): Identity => {
+  const { species, look, kind } = pick(CANDIDATES[origin], random)
   const element = pick(ELEMENT_NAMES, random)
   const gift = ELEMENTS[element].bonus
   const rarityRoll = random()
@@ -118,6 +126,7 @@ export const rollIdentity = (random: Random, now: number, kind: Kind = 'creature
     rarity,
     element,
     kind,
+    ...(kind === 'car' ? { paint: pick(PAINT_NAMES, random) } : {}),
     traits: pickTwo(TRAITS, random),
     quirk: pick(QUIRKS, random),
     loves: pick(LOVES, random),

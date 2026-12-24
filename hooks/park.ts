@@ -3,8 +3,10 @@ import { ASH_TICKS, burnAway, scatterAshes } from './ashes'
 import { glyphsOf, placeParts } from './behavior'
 import type { Life, Situation } from './behavior'
 import { APPLE, BALL, BALL_RADIUS, NEST, SLIDE, SWING, TREE, turnSwing } from './equipment'
+import { buildGift } from './gift'
 import { chain, IDENTITY, rollBy, stretch, yawBy } from './matrix'
 import type { Matrix } from './matrix'
+import { unpackModel } from './mesh'
 import type { Part } from './mesh'
 import { limitColors } from './palette'
 import { GOODBYE_TICKS, placeOf, swingAngle } from './play'
@@ -15,7 +17,7 @@ import type { Cell, Glyph, Size } from './render'
 
 export type Tag = { label: string; color: string; kind: Kind; element: Element | null; rarity: Rarity; size: BuddySize }
 export type Egg = { tag: Tag; life: Life; parts: readonly Part[] }
-export type Cast = { world: World; bodies: ReadonlyMap<string, readonly Part[]>; tags: ReadonlyMap<string, Tag>; egg: Egg; eggId: string; selectedId: string; talkingId: string | null }
+export type Cast = { world: World; bodies: ReadonlyMap<string, readonly Part[]>; tags: ReadonlyMap<string, Tag>; egg: Egg; eggId: string; giftId: string | null; selectedId: string; talkingId: string | null }
 export type Area = { id: string; left: number; right: number; top: number; bottom: number; nearness: number }
 type Ground = Size & { horizon: number; rowsPerUnit: number }
 type Overlay = Map<number, Cell>
@@ -32,6 +34,10 @@ const PLACE_NAMES = Object.keys(SHADOW_RADIUS) as (keyof typeof SHADOW_RADIUS)[]
 const FAR_SCALE = 0.78
 const FOOT_ROWS = 2
 const EGG_SCALE = 0.72
+const GIFT_SCALE = 0.8
+const GIFT_SHADOW = 0.36
+const GIFT_TURN = -0.4
+const GIFT_SHAKE_TICKS = 40
 const WORDS_PER_CELL = 3
 const SOFT_GAP = 60
 const TAG_PAPER = 0x20301f
@@ -169,6 +175,10 @@ const BACKDROP = [
   { name: 'swing', parts: SWING_FRAME, box: SWING_BOX },
 ] as const
 
+const GIFT = unpackModel(buildGift())
+const GIFT_TAG: Tag = { label: 'A gift!', color: '#ffd75f', kind: 'car', element: null, rarity: 'legendary', size: 'large' }
+const giftTiltAt = (tick: number) => (tick % GIFT_SHAKE_TICKS < 6 ? (tick % 4 < 2 ? 0.08 : -0.08) : 0)
+
 type Landscape = { key: string; samples: Int32Array; words: Uint32Array; sprites: Map<string, Sprite> }
 let landscape: Landscape | null = null
 
@@ -237,7 +247,7 @@ const refreshPortraits = ({ world, bodies, tags, talkingId }: Cast, ground: Grou
   })
 }
 
-const actorsOf = ({ world, egg, tags }: Cast, ground: Ground, sprites: Map<string, Sprite>): Actor[] => {
+const actorsOf = ({ world, egg, giftId, tags }: Cast, ground: Ground, sprites: Map<string, Sprite>): Actor[] => {
   const { halfWidth, ball, players, apples } = world
   const recall = (key: string, spot: Spot, parts: readonly Part[], place: (part: Part) => Matrix, box: Box, z = 0): Actor => {
     const sprite = sprites.get(key) ?? drawSprite(unitAt(ground, spot), parts, place, box)
@@ -250,6 +260,8 @@ const actorsOf = ({ world, egg, tags }: Cast, ground: Ground, sprites: Map<strin
   const spin = Math.round(ball.roll * ROLL_STEPS) % 12
   const nest = placeOf(halfWidth, 'nest')
   const eggSize = stretch(EGG_SCALE, EGG_SCALE, EGG_SCALE)
+  const giftTilt = giftTiltAt(world.tick)
+  const giftPose = chain(stretch(GIFT_SCALE, GIFT_SCALE, GIFT_SCALE), rollBy(giftTilt), yawBy(GIFT_TURN))
   const placeEgg = placeParts(egg.life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: CALM_STATS })(egg.parts)
   const ballSprite = recall(`ball ${spin}`, { x: 0, y: 1 }, BALL, () => rollBy(spin / ROLL_STEPS), { columns: 0.5, above: 0.25, below: 0.25 }).sprite
   const appleSprite = recall('apple', { x: 0, y: 0.3 }, APPLE, stillLife, { columns: 0.4, above: 0.25, below: 0.2 }).sprite
@@ -258,6 +270,7 @@ const actorsOf = ({ world, egg, tags }: Cast, ground: Ground, sprites: Map<strin
     recall(`seat ${angle}`, placeOf(halfWidth, 'swing'), SWING_SEAT, turnSwing(angle), SWING_BOX),
     recall('nest', nest, NEST, stillLife, { columns: 1.3, above: 0.6, below: 0.25 }),
     { ...recall(`egg ${egg.tag.element} ${egg.life.act ? egg.life.actTick : 'calm'}`, { x: nest.x, y: nest.y + 0.001 }, egg.parts, part => chain(eggSize, placeEgg(part)), PLAYER_BOX, 0.14), halo: haloOf(egg.tag, EGG_SCALE, world.tick) },
+    ...(giftId ? [recall(`gift ${giftTilt}`, placeOf(halfWidth, 'gift'), GIFT, () => giftPose, PLAYER_BOX)] : []),
     { x: ball.x, y: ball.y, z: ball.z + BALL_RADIUS, sprite: ballSprite },
     ...apples.filter(({ place }) => place !== 'gone').map(({ x, y, z }): Actor => ({ x, y, z, sprite: appleSprite })),
     ...players.flatMap((player): Actor[] => {
@@ -317,7 +330,7 @@ const write = (overlay: Overlay, { columns, rows }: Size, text: string, column: 
   if (cells.every(({ at }) => isClear(at))) for (const { at, letter } of cells) overlay.set(at, { text: letter, ink, paper })
 }
 
-const overlayFor = ({ world, tags, egg, eggId, selectedId }: Cast, areas: readonly Area[], ground: Ground, cover: Cover): Overlay => {
+const overlayFor = ({ world, tags, egg, eggId, giftId, selectedId }: Cast, areas: readonly Area[], ground: Ground, cover: Cover): Overlay => {
   const overlay: Overlay = new Map()
   const floatGlyphs = (glyphs: readonly Glyph[], { left, right, top, bottom }: Area) => {
     for (const { text, color, x, y } of glyphs) write(overlay, ground, text, left + x * (right - left), Math.round(top + (y - 0.15) * (bottom - top)), toPaint(color))
@@ -332,9 +345,12 @@ const overlayFor = ({ world, tags, egg, eggId, selectedId }: Cast, areas: readon
   }
   const nestArea = areas.find(({ id }) => id === eggId)
   if (nestArea) floatGlyphs(sparksAround(shineOf(egg.tag.rarity), world.tick), nestArea)
+  const lawnTags = new Map([[eggId, egg.tag], [giftId, GIFT_TAG]])
+  const giftArea = areas.find(({ id }) => id === giftId)
+  if (giftArea) floatGlyphs(sparksAround(shineOf(GIFT_TAG.rarity), world.tick), giftArea)
   for (const area of nameAreas) {
     const player = world.players.find(({ id }) => id === area.id)
-    const tag = area.id === eggId ? egg.tag : tags.get(area.id)
+    const tag = lawnTags.get(area.id) ?? tags.get(area.id)
     if (!tag || (player && isLeaving(player))) continue
 
     const isSelected = area.id === selectedId
@@ -352,12 +368,13 @@ const overlayFor = ({ world, tags, egg, eggId, selectedId }: Cast, areas: readon
   return overlay
 }
 
-export const areasOf = ({ world, tags, eggId }: Cast, size: Size): Area[] => {
+export const areasOf = ({ world, tags, eggId, giftId }: Cast, size: Size): Area[] => {
   const ground = groundOf(size, world.players.length)
 
   return [
     ...world.players.filter(({ task }) => task.kind !== 'vanish').map(player => areaOf(player.id, ground, player, player.z, GROWTH[tags.get(player.id)?.size ?? 'large'])),
     areaOf(eggId, ground, placeOf(world.halfWidth, 'nest'), 0, EGG_SCALE),
+    ...(giftId ? [areaOf(giftId, ground, placeOf(world.halfWidth, 'gift'), 0, GIFT_SCALE)] : []),
   ]
 }
 
@@ -394,6 +411,7 @@ export const renderPark = (cast: Cast, size: Size): Uint32Array => {
   const width = columns * 2
 
   dropShadow(samples, ground, world.ball, world.ball.z, 0.17)
+  if (cast.giftId) dropShadow(samples, ground, placeOf(world.halfWidth, 'gift'), 0, GIFT_SHADOW)
   for (const player of world.players) {
     const solidShare = 1 - Math.max(0, ashTickOf(player)) / ASH_TICKS
     dropShadow(samples, ground, player, player.z, 0.42 * solidShare * GROWTH[cast.tags.get(player.id)?.size ?? 'large'])

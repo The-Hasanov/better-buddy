@@ -99,7 +99,7 @@ export const describeBriefly = ({ stats }: Identity, { pets, catches, apples }: 
   `Petted ${pets} times · Catches: ${catches} · Apples: ${apples}`,
 ]
 
-export const titleOf = ({ name, species, element, rarity, kind }: Identity) => [`${name} the ${species}`, kind === 'wtf' && 'WTF', element, rarity].filter(Boolean).join(' · ')
+export const titleOf = ({ name, species, element, rarity }: Identity) => [`${name} the ${species}`, element, rarity].filter(Boolean).join(' · ')
 
 export const drawCard = (identity: Identity, bond: Bond) =>
   [

@@ -13,6 +13,7 @@ export type Playground = {
   area: Size
   guests: (Tag & { id: string; stats: Stats; model: PackedModel })[]
   egg: { id: string; label: string; color: string; element: Element | null; rarity: Rarity; isReady: boolean }
+  giftId: string | null
   selectedId: string
   isTalking: boolean
   cue: Cue | null
@@ -23,6 +24,7 @@ const TICKLE_CLICKS = 4
 const TICKLE_TICKS = 25
 
 const bodies = new Map<string, readonly Part[]>()
+const shownModels = new Map<string, PackedModel>()
 const tags = new Map<string, Tag>()
 const eggs = new Map<Element | null, readonly Part[]>()
 let world: World | null = null
@@ -40,7 +42,8 @@ export const eggPartsOf = (element: Element | null) => {
 const gather = ({ guests, area, cue, selectedId }: Playground): World => {
   for (const { id, model, label, color, kind, element, rarity, size } of guests) {
     tags.set(id, { label, color, kind, element, rarity, size })
-    if (!bodies.has(id)) bodies.set(id, unpackModel(model))
+    if (shownModels.get(id) !== model) bodies.set(id, unpackModel(model))
+    shownModels.set(id, model)
   }
   const halfWidth = halfWidthOf(area, guests.length)
   const gathered = welcomeGuests(world ?? openPlayground(halfWidth), guests, halfWidth, Math.random)
@@ -50,12 +53,13 @@ const gather = ({ guests, area, cue, selectedId }: Playground): World => {
   return isNewCue ? cuePlayer(gathered, selectedId, cue.act) : gathered
 }
 
-const castOf = (now: World, { egg: { id, label, color, element, rarity }, selectedId, isTalking }: Playground): Cast => ({
+const castOf = (now: World, { egg: { id, label, color, element, rarity }, giftId, selectedId, isTalking }: Playground): Cast => ({
   world: now,
   bodies,
   tags,
   egg: { tag: { label, color, kind: 'creature', element, rarity, size: 'large' }, life: egg, parts: eggPartsOf(element) },
   eggId: id,
+  giftId,
   selectedId,
   talkingId: isTalking ? selectedId : null,
 })
@@ -106,6 +110,7 @@ export const clickPlayground = (playground: Playground, column: number, row: num
     return null
   }
   if (id !== playground.selectedId) return { kind: 'select', id }
+  if (id === playground.giftId) return { kind: 'choose', id }
   if (id === playground.egg.id) return playground.egg.isReady ? { kind: 'choose', id } : null
 
   clicks = [...clicks.filter(tick => now.tick - tick < TICKLE_TICKS), now.tick]

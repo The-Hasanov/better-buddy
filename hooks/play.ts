@@ -66,11 +66,12 @@ const RIDE_TICKS: Record<Station, number> = { slide: 36, swing: 130 }
 const PARTY_ACTS: readonly Act[] = ['dance', 'giggle', 'cuddle', 'joy', 'wave']
 const STOPPING_ACTS: readonly (Act | null)[] = ['wave', 'cuddle', 'giggle', 'startle']
 
-const PLACES: Record<Station | 'tree' | 'nest', { side: number; y: number }> = {
+const PLACES: Record<Station | 'tree' | 'nest' | 'gift', { side: number; y: number }> = {
   tree: { side: -0.88, y: 0.06 },
   slide: { side: -0.5, y: 0.14 },
   swing: { side: 0.58, y: 0.12 },
   nest: { side: 0.84, y: 0.78 },
+  gift: { side: -0.84, y: 0.78 },
 }
 
 export const placeOf = (halfWidth: number, name: keyof typeof PLACES): Spot => ({ x: PLACES[name].side * halfWidth, y: PLACES[name].y })
