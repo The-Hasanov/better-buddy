@@ -9,7 +9,7 @@ A living 3D pet that sits beside your Claude Code prompt. Each hatch gives you a
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install better-buddy --marketplace The-Hasanov/better-buddy
+/plugin install better-buddy --marketplace magikeras/better-buddy
 ```
 
 Then hatch your buddy:
@@ -31,6 +31,18 @@ An egg appears beside your prompt. Continue your work. After some minutes the eg
 - **It has an element.** Water, fire, grass, light, chaos, electric, ice or rock. The egg shows it, and the element shapes the body, the mood and the voice.
 - **It stays with you.** All your buddies are safe. Look at them on the full screen, and select the one that sits beside your prompt.
 - **It is unique.** 16 creatures, 8 elements, 16 traits, 5 stats, 4 rarities, and a new 3D model for each hatch. Stats change how it acts: a curious buddy looks around more, and a cheeky one teases you.
+
+## Kinds
+
+| Egg | Command | Who comes out |
+|---|---|---|
+| Creature | `/better-buddy creature` | One of 16 animals, made by Claude 3D Builds |
+| Car | `/better-buddy car` | A drift coupe, pickup, retro bubble car, police car or taxi. Its wheels turn while Claude works, it smokes at errors, and it spins when a turn ends well. It hatches at once, and its body uses no plan limits |
+| Muse | `/better-buddy muse` | A confident hacker with headphones and high standards. She nods to the music while Claude works, takes the headphones off at errors, and gives you a high five. It hatches at once |
+| Imp | `/better-buddy imp` | A tiny tempter: "skip the tests", "push on Friday". It argues with the Muse when they meet. It hatches at once |
+| WTF | `/better-buddy wtf` | A cute animal with a foul mouth. It swears at bugs, never at you. Contains strong language |
+
+You can also select an egg at the end of the row on the full screen. If an egg already waits, it comes first.
 
 There is only one command: `/better-buddy`.
 
@@ -56,4 +68,4 @@ With **Own voice** on, the plugin sends short parts of your last prompt and of C
 
 ## License
 
-MIT
+MIT. A fork of [Better Buddy](https://github.com/The-Hasanov/better-buddy) by Hikmat.

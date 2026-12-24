@@ -1,4 +1,6 @@
-import type { Identity, Rarity } from '../types'
+import type { Identity, Kind, Rarity } from '../types'
+import { CARS } from './car'
+import { IMPS, MUSES } from './characters'
 import { ELEMENT_NAMES, ELEMENTS } from './elements'
 
 const SPECIES = [
@@ -21,6 +23,12 @@ const SPECIES = [
 ] as const
 
 const NAMES = ['Mochi', 'Pip', 'Biscuit', 'Nori', 'Pudding', 'Tofu', 'Waffle', 'Juniper', 'Bean', 'Miso', 'Clover', 'Pixel', 'Noodle', 'Olive', 'Sprout', 'Kiwi', 'Maple', 'Dumpling', 'Ziggy', 'Pebble']
+const CAR_NAMES = ['Turbo', 'Bolt', 'Rusty', 'Nitro', 'Clutch', 'Diesel', 'Beep', 'Piston', 'Skid', 'Hubcap']
+const WTF_NAMES = ['Grumble', 'Rant', 'Havoc', 'Snark', 'Gremlin', 'Fury', 'Bonkers', 'Mayhem', 'Crank', 'Spite']
+const MUSE_NAMES = ['Nova', 'Vega', 'Raven', 'Trinity', 'Lyra', 'Echo', 'Onyx', 'Zoe', 'Indigo', 'Storm']
+const IMP_NAMES = ['Fizz', 'Scamp', 'Ember', 'Jinx', 'Rascal', 'Cinder', 'Whisper', 'Loki', 'Trick', 'Smirk']
+const NAMES_OF: Record<Kind, readonly string[]> = { creature: NAMES, car: CAR_NAMES, muse: MUSE_NAMES, imp: IMP_NAMES, wtf: WTF_NAMES }
+const SPECIES_OF: Record<Kind, readonly (readonly [string, string])[]> = { creature: SPECIES, car: CARS, muse: MUSES, imp: IMPS, wtf: SPECIES }
 const TRAITS = ['playful', 'shy', 'proud', 'dreamy', 'nosy', 'brave', 'sleepy', 'dramatic', 'gentle', 'stubborn', 'cheerful', 'clever', 'clumsy', 'loyal', 'sarcastic', 'poetic']
 const QUIRKS = ['counts semicolons before a nap', 'thinks each commit is a snack', 'gives a name to every bug', 'takes credit for green tests', 'whispers to the cursor', 'collects shiny variable names', 'hides when the logs are red', 'hums while Claude works', 'believes that the terminal is a window to the sea', 'keeps a secret list of good function names']
 const LOVES = ['green tests', 'small diffs', 'warm laptops', 'clean stack traces', 'late-night commits', 'good names', 'deleted code', 'head scratches', 'long walks through logs', 'fresh branches']
@@ -44,8 +52,8 @@ const pickTwo = (items: readonly string[], random: Random): [string, string] => 
 
 const rollStat = (bonus: number, random: Random) => Math.min(100, Math.round(10 + random() * 80 + bonus))
 
-export const rollIdentity = (random: Random, now: number): Identity => {
-  const [species, look] = pick(SPECIES, random)
+export const rollIdentity = (random: Random, now: number, kind: Kind = 'creature'): Identity => {
+  const [species, look] = pick(SPECIES_OF[kind], random)
   const element = pick(ELEMENT_NAMES, random)
   const gift = ELEMENTS[element].bonus
   const rarityRoll = random()
@@ -53,11 +61,12 @@ export const rollIdentity = (random: Random, now: number): Identity => {
 
   return {
     id: Math.floor(random() * 0xffffffff).toString(16).padStart(8, '0'),
-    name: pick(NAMES, random),
+    name: pick(NAMES_OF[kind], random),
     species,
     look,
     rarity,
     element,
+    kind,
     traits: pickTwo(TRAITS, random),
     quirk: pick(QUIRKS, random),
     loves: pick(LOVES, random),

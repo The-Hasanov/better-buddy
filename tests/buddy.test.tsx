@@ -2,10 +2,15 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Identity } from '../types'
-import { liveOneTick, newborn } from '../hooks/behavior'
+import { liveOneTick, newborn, placeParts } from '../hooks/behavior'
 import type { Situation } from '../hooks/behavior'
 import { rollIdentity } from '../hooks/roll'
-import { cleanLine } from '../hooks/voice'
+import { buildCar, CARS } from '../hooks/car'
+import { buildImp, buildMuse } from '../hooks/characters'
+import { inventTalk } from '../hooks/social'
+import { KINDS } from '../hooks/kinds'
+import { isPackedModel, unpackModel } from '../hooks/mesh'
+import { cleanLine, describeSelf, pickLine } from '../hooks/voice'
 import { DUMPLING } from './dumpling'
 
 const CELL = {
@@ -356,4 +361,74 @@ test('a line from the model is short and clean', () => {
   expect(cleanLine('"Hello there."\nmore')).toBe('Hello there.')
   expect(cleanLine('-')).toBe(null)
   expect((cleanLine('word '.repeat(40)) ?? '').length <= 65).toBe(true)
+})
+
+const everyCar = CARS.map(([species]) => buildCar({ ...MOCHI, kind: 'car', species }))
+
+test('each car has a body, two eyes and four wheels that turn only while it drives', () => {
+  for (const model of everyCar) {
+    const parts = unpackModel(model)
+    const wheel = parts.find(({ joint }) => joint === 'wheel_fl')!
+    const life = { ...newborn(), tick: 5 }
+    const placeWheel = (isWorking: boolean) => placeParts(life, { ...CALM, kind: 'car', isWorking })(parts)(wheel)
+
+    expect(new Set(parts.map(({ joint }) => joint)).size).toBe(7)
+    expect(isPackedModel(model)).toBe(true)
+    expect(placeWheel(true)[9]).not.toBe(placeWheel(false)[9])
+  }
+})
+
+for (const kind of ['car', 'muse', 'imp']) test(`a ${kind} egg opens at once, without the hatcher`, async ($, on) => {
+  const { clock, spawned, opened, files } = setUp(on, {})
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: kind } as never)
+  await settle(clock)
+
+  expect(spawned.length).toBe(0)
+  expect(opened.length).toBe(1)
+  expect((JSON.parse(files['egg/identity.json']!) as Identity).kind).toBe(kind)
+})
+
+test('the shelf offers a car egg and a WTF egg, and the WTF egg goes to the hatcher', async ($, on) => {
+  const { clock, spawned, files } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Text', text: /Car egg/ })).toBeDefined()
+
+  await pane.key({ key: 'left', in: 'stage' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /^A WTF egg$/ })).toBeDefined()
+  await pane.key({ key: 'return', in: 'stage' })
+  await settle(clock)
+
+  expect(spawned).toEqual(['better-buddy:hatcher'])
+  expect((JSON.parse(files['egg/identity.json']!) as Identity).kind).toBe('wtf')
+  await pane.unmount()
+})
+
+test('a WTF buddy swears at errors, and a creature does not', () => {
+  expect(KINDS.wtf.lines!.error).toContain(pickLine('error', { ...MOCHI, kind: 'wtf' })!)
+  expect(KINDS.wtf.lines!.error).not.toContain(pickLine('error', MOCHI)!)
+  expect(describeSelf({ ...MOCHI, kind: 'wtf' }, { pets: 0, turns: 0, lastSeenAt: 0 })).toContain('swear')
+})
+
+test('the muse takes her headphones off and raises one brow at an error', () => {
+  const parts = unpackModel(buildMuse({ ...MOCHI, kind: 'muse' }))
+  const heightOf = (joint: string, life = newborn()) => placeParts(life, { ...CALM, kind: 'muse' })(parts)(parts.find(part => part.joint === joint)!)[11]
+  const startled = { ...newborn(), act: 'startle' as const, actTick: 7 }
+  const riseOf = (joint: string) => heightOf(joint, startled) - heightOf(joint)
+
+  expect(riseOf('headphones') < riseOf('head') - 0.15).toBe(true)
+  expect(riseOf('brow_right') > riseOf('brow_left') + 0.03).toBe(true)
+  expect(isPackedModel(buildImp({ ...MOCHI, kind: 'imp' }))).toBe(true)
+})
+
+test('the imp and the muse argue when they meet', async $ => {
+  const [, answer] = await inventTalk($, { ...MOCHI, kind: 'imp' }, { ...MOCHI, kind: 'muse' }, 0, false)
+
+  expect(['Nobody pushes on Friday.', 'Tests are for professionals.', 'Out. Now.']).toContain(answer)
 })

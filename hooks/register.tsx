@@ -1,11 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Act, Cue, Identity, PackedModel, Rarity, Stage, Stats, Visit } from '../types'
-import { readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, seatBuddy, seatHatchling, writeEgg } from './home'
+import type { Act, Cue, Identity, Kind, PackedModel, Rarity, Stage, Stats, Visit } from '../types'
+import { readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, seatBuddy, seatHatchling, writeEgg, writeEggModel } from './home'
 import type { Buddy } from './home'
 import type { PetProps } from './pet'
 import { newborn, placeParts, startAct } from './behavior'
+import { buildCar } from './car'
+import { buildImp, buildMuse } from './characters'
+import { kindNamed, KINDS } from './kinds'
 import { buildEgg, unpackModel } from './mesh'
 import { renderParts } from './render'
 import type { Size } from './render'
@@ -17,9 +20,11 @@ import type { Bond, Occasion } from './voice'
 const COMMAND = 'better-buddy'
 const PANE = 'buddy'
 const EGG_ID = 'egg'
+const EGG_KINDS: Readonly<Record<string, Kind>> = { [EGG_ID]: 'creature', 'egg-car': 'car', 'egg-muse': 'muse', 'egg-imp': 'imp', 'egg-wtf': 'wtf' }
 const HATCHER = 'better-buddy:hatcher'
 const OPEN_EGG = 'Open the egg'
 const HATCHER_STATUS = 'Something moves in the egg...'
+const BUILDERS: Partial<Record<Kind, (identity: Identity) => PackedModel>> = { car: buildCar, muse: buildMuse, imp: buildImp }
 const LARGEST_ROWS = 12
 const READY_EGG_ROWS = 9
 const EGG_FRAME_MS = 300
@@ -293,8 +298,8 @@ const wakeUp = async ($: EngineInterface) => {
   await loadBuddies($)
 }
 
-const layEgg = async ($: EngineInterface) => {
-  await writeEgg($, rollIdentity(Math.random, await $.clock.now()))
+const layEgg = async ($: EngineInterface, kind: Kind) => {
+  await writeEgg($, rollIdentity(Math.random, await $.clock.now(), kind))
   await update($, speechAtom, () => null)
   await refreshEgg($)
 }
@@ -314,10 +319,22 @@ const warmEgg = async ($: EngineInterface) => {
   if (deny) askForHelp($, deny)
 }
 
-const startEgg = async ($: EngineInterface) => {
-  if (!(await read($, eggAtom))) await layEgg($)
-  void warmEgg($)
+const hatchAtOnce = async ($: EngineInterface, model: PackedModel) => {
+  await writeEggModel($, model)
+  await refreshEgg($)
+  await openEgg($)
+}
+
+const startEgg = async ($: EngineInterface, kind: Kind) => {
+  if (!(await read($, eggAtom))) await layEgg($, kind)
   const egg = await read($, eggAtom)
+  const build = egg?.kind && BUILDERS[egg.kind]
+  if (build) {
+    await hatchAtOnce($, build(egg))
+    return null
+  }
+
+  void warmEgg($)
 
   return `${egg ? eggNameOf(egg) : 'An egg...'} Something moves in it. Continue your work: the egg calls you when it is ready. This uses your plan limits.`
 }
@@ -390,22 +407,24 @@ const lookAt = async ($: EngineInterface, buddyId: string) => {
   if (identity) await say($, pickLine('meet', identity))
 }
 
-const idsOnShelf = (buddies: readonly Identity[]) => [...buddies.map(({ id }) => id), EGG_ID]
+const idsOnShelf = (buddies: readonly Identity[], egg: Identity | null) => [...buddies.map(({ id }) => id), ...(egg ? [EGG_ID] : Object.keys(EGG_KINDS))]
 
 const lookAtNeighbor = async ($: EngineInterface, step: number) => {
   const stage = await read($, stageAtom)
-  const ids = idsOnShelf(await read($, buddiesAtom))
+  const ids = idsOnShelf(await read($, buddiesAtom), await read($, eggAtom))
   const at = ids.indexOf(stage?.buddyId ?? EGG_ID)
   if (stage?.scene === 'gallery') await lookAt($, ids[(at + step + ids.length) % ids.length]!)
 }
 
-const chooseEgg = async ($: EngineInterface) => {
+const chooseEgg = async ($: EngineInterface, kind: Kind) => {
   if ((await refreshEgg($)).isReady) {
     await openEgg($)
     return
   }
 
-  const news = await startEgg($)
+  const news = await startEgg($, kind)
+  if (news === null) return
+
   await $.ui.close({ id: PANE })
   $.ui.toast(news, { timeoutMs: HELP_TOAST_MS })
 }
@@ -414,7 +433,8 @@ const chooseFromShelf = async ($: EngineInterface) => {
   const stage = await read($, stageAtom)
   if (stage?.scene !== 'gallery') return
 
-  await (stage.buddyId === EGG_ID ? chooseEgg($) : chooseBuddy($))
+  const eggKind = EGG_KINDS[stage.buddyId]
+  await (eggKind ? chooseEgg($, eggKind) : chooseBuddy($))
 }
 
 const chooseBuddy = async ($: EngineInterface) => {
@@ -504,10 +524,10 @@ const pickSize = (availableRows: number, availableColumns: number): Size | null 
 
 const isMentioned = (name: string, prompt: string) => new RegExp(`(^|[^\\p{L}])${name}([^\\p{L}]|$)`, 'iu').test(prompt)
 
-const eggLabelOf = (egg: Identity | null, isReady: boolean) => {
+const eggLabelOf = (egg: Identity | null, isReady: boolean, kind: Kind) => {
   if (isReady) return 'Open me!'
 
-  return egg ? eggNameOf(egg) : '+ New egg'
+  return egg ? eggNameOf(egg) : KINDS[kind].egg
 }
 
 const eggNameOf = ({ element }: Identity) => (element ? `${element[0]!.toUpperCase()}${element.slice(1)} egg...` : 'An egg...')
@@ -539,12 +559,12 @@ const shelfAround = (ids: readonly string[], selectedId: string, columns: number
   return ids.slice(start, start + places)
 }
 
-const describeEgg = (egg: Identity | null, isReady: boolean) => {
+const describeEgg = (egg: Identity | null, isReady: boolean, kind: Kind) => {
   if (isReady) return { title: 'Your egg is ready!', lines: ['Something wants to come out.'], hint: 'Enter: open the egg' }
   if (egg) return { title: eggNameOf(egg), lines: ['It grows in the background.', 'It calls you when it is ready.'], hint: 'Enter: back to work' }
 
   return {
-    title: 'A new egg',
+    title: KINDS[kind].title,
     lines: ['Who is in it?', '', 'A new creature with its own element,', 'body and character.', '', 'It grows in the background and uses', 'your plan limits. Your other buddies', 'stay with you.'],
     hint: 'Enter: get this egg',
   }
@@ -559,8 +579,8 @@ const drawReadyEgg = ({ element, stats }: Identity, tick: number) => {
   return renderParts(parts, place(parts), [], sizeWithin(READY_EGG_ROWS, Infinity))
 }
 
-const STILL: Pick<PetProps, 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'hasKeys' | 'isPaused' | 'ticksPerFrame' | 'friendSide'> = {
-  cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, hasKeys: false, isPaused: false, ticksPerFrame: 1, friendSide: null,
+const STILL: Pick<PetProps, 'kind' | 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'hasKeys' | 'isPaused' | 'ticksPerFrame' | 'friendSide'> = {
+  kind: 'creature', cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, hasKeys: false, isPaused: false, ticksPerFrame: 1, friendSide: null,
 }
 
 export const register: Register = (on, options) => {
@@ -576,7 +596,8 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: COMMAND }, async $ => {
+  on('command.run', { command: COMMAND }, async ($, e) => {
+    const kind = kindNamed((e.args ?? '').trim().toLowerCase())
     const { egg, isReady } = await refreshEgg($)
     const identity = await read($, identityAtom)
 
@@ -584,9 +605,11 @@ export const register: Register = (on, options) => {
       await openEgg($)
       return {}
     }
-    if (identity) return (await openGallery($, identity)) ? {} : { text: drawCard(identity, await readBond($, identity)) }
+    if (identity && !kind) return (await openGallery($, identity)) ? {} : { text: drawCard(identity, await readBond($, identity)) }
 
-    return { text: await startEgg($) }
+    const news = await startEgg($, kind ?? 'creature')
+
+    return news === null ? {} : { text: news }
   })
 
   on('prompt.edit', ($, e, next) => {
@@ -676,6 +699,7 @@ export const register: Register = (on, options) => {
       buddyId: identity.id,
       isEgg: waitingEgg !== null,
       element: identity.element ?? null,
+      kind: identity.kind ?? 'creature',
       cue: await read($, cueAtom),
       isWorking: e.props.isWorking,
       isTyping: await read($, typingAtom),
@@ -705,6 +729,7 @@ export const register: Register = (on, options) => {
                 buddyId: visit.guest.id,
                 isEgg: false,
                 element: visit.guest.element ?? null,
+                kind: visit.guest.kind ?? 'creature',
                 cue: { id: 1, act: 'wave' },
                 isTalking: speaker === visit.guest,
                 friendSide: 'right',
@@ -792,7 +817,7 @@ export const register: Register = (on, options) => {
     const current = await read($, identityAtom)
     const speech = await read($, speechAtom)
 
-    const eggText = describeEgg(egg, isEggReady)
+    const eggText = describeEgg(egg, isEggReady, EGG_KINDS[stage.buddyId] ?? 'creature')
     const buddyHint = identity && identity.id !== current?.id ? `Enter: take ${identity.name} with you` : 'Enter: back to work'
     const title = identity ? titleOf(identity) : eggText.title
     const bestFriend = identity && (await findBestFriend($, identity, buddies))
@@ -805,20 +830,21 @@ export const register: Register = (on, options) => {
     const hasShelf = isGallery && rows >= SMALLEST_ROWS + SHELF_LINES + HINT_LINES
     const size = sizeWithin(rows - HINT_LINES - (hasShelf ? SHELF_LINES : 0), isGallery ? columns - CARD_COLUMNS : columns)
     const shelfSize = sizeWithin(SHELF_ROWS, columns)
-    const shelf = shelfAround(idsOnShelf(buddies), stage.buddyId, columns).map(id => {
+    const shelf = shelfAround(idsOnShelf(buddies, egg), stage.buddyId, columns).map(id => {
       const friend = buddies.find(buddy => buddy.id === id)
       const heart = id === current?.id ? '♥ ' : ''
 
       return {
         id,
         color: friend ? RARITY_COLORS[friend.rarity] : EGG_COLOR,
-        label: friend ? `${heart}${friend.name}` : eggLabelOf(egg, isEggReady),
+        label: friend ? `${heart}${friend.name}` : eggLabelOf(egg, isEggReady, EGG_KINDS[id] ?? 'creature'),
         props: {
           ...STILL,
           buddyId: id,
           isEgg: !friend,
           isEggReady,
           element: (friend ?? egg)?.element ?? null,
+          kind: friend?.kind ?? 'creature',
           tap: 'pick',
           ticksPerFrame: SHELF_TICKS_PER_FRAME,
           stats: friend?.stats ?? EGG_STATS,
@@ -832,6 +858,7 @@ export const register: Register = (on, options) => {
       isEgg: !identity,
       isEggReady,
       element: (identity ?? egg)?.element ?? null,
+      kind: identity?.kind ?? 'creature',
       cue: isGallery ? await read($, cueAtom) : null,
       isTalking: speech !== null,
       isCracking: stage.scene === 'crack',

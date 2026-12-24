@@ -13,10 +13,11 @@ export type Part = {
   triangles: Uint16Array
 }
 
-const SIDED = ['eye', 'ear', 'wing', 'arm', 'leg']
+const SIDED = ['eye', 'ear', 'wing', 'arm', 'leg', 'brow']
 
 export const jointOf = (name: string) => {
   const [group = name, side = ''] = name.split('_')
+  if (group === 'wheel') return `${group}_${side}`
 
   return SIDED.includes(group) && (side === 'left' || side === 'right') ? `${group}_${side}` : group
 }
@@ -108,7 +109,7 @@ const SIDE_WIDTH = 0.11
 
 const blobShell = (name: string, shell: string) => blob(name, shell, EGG_CENTER, EGG_RADII, EGG_TAPER)
 
-const packPart = (name: string, color: string, points: readonly Vector[], triangles: readonly number[]): PackedPart => ({
+export const packPart = (name: string, color: string, points: readonly Vector[], triangles: readonly number[]): PackedPart => ({
   name, color, pivot: [0, 0, 0], vertices: packNumbers(points.flat().map(value => Math.round(value * 1000))), triangles: packNumbers(triangles),
 })
 

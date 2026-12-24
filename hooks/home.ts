@@ -53,6 +53,10 @@ export async function writeEgg($: EngineInterface, identity: Identity) {
   await $.fs.write(`${await folderOf($)}/${EGG}identity.json`, JSON.stringify(identity, null, 2))
 }
 
+export async function writeEggModel($: EngineInterface, model: PackedModel) {
+  await $.fs.write(`${await folderOf($)}/${EGG}model.json`, JSON.stringify(model))
+}
+
 async function removeEgg($: EngineInterface) {
   const folder = await folderOf($)
   await $.fs.remove(`${folder}/${EGG}identity.json`)

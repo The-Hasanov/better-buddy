@@ -1,4 +1,4 @@
-import type { Act, Element, Stats } from '../types'
+import type { Act, Element, Kind, Stats } from '../types'
 import { sparkOf } from './elements'
 import { around, chain, IDENTITY, move, pitchBy, rollBy, stretch, yawBy } from './matrix'
 import type { Matrix } from './matrix'
@@ -20,7 +20,7 @@ export type Life = {
   lastStir: number
   isAsleep: boolean
 }
-export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats }
+export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; kind?: Kind }
 
 export const FRAME_MS = 100
 
@@ -34,6 +34,12 @@ const EYE_SIZE = 1.22
 const SHUT = 0.2
 const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
+const CAR_TURN = -0.4
+const WHEEL_SPEED = 0.45
+const HEADPHONES_DROP = 0.2
+const BROW_RISE = 0.045
+const SMOKE = '#a8a8b0'
+const CURSE = '#ff5a4a'
 const HEART = '#ff6f91'
 const SPARK = '#ffd75f'
 const AURA_TICKS = 70
@@ -166,7 +172,32 @@ const actPose = (pose: Pose, act: Act, tick: number): Pose => {
 const poseOf = (life: Life, situation: Situation) => {
   const rest = restingPose(life, situation)
 
-  return life.act ? actPose(rest, life.act, life.actTick) : rest
+  const pose = life.act ? actPose(rest, life.act, life.actTick) : rest
+
+  if (situation.kind === 'car') return carPose(pose, life, situation)
+
+  return situation.kind === 'muse' ? musePose(pose, life, situation) : pose
+}
+
+const musePose = (pose: Pose, life: Life, { isWorking }: Situation): Pose => {
+  if (life.act === 'joy') return { ...pose, armLeft: 0, armRight: Math.sin((life.actTick / ACT_TICKS.joy) * Math.PI) * 2.4 }
+
+  return isWorking && !life.act ? { ...pose, headNod: pose.headNod + Math.abs(swing(life.tick, 0.5)) * 0.14 } : pose
+}
+
+const surpriseOf = ({ act, actTick }: Life) => (act === 'startle' ? Math.sin((actTick / ACT_TICKS.startle) * Math.PI) : 0)
+
+const isDriving = ({ act }: Life, { isWorking }: Situation) => isWorking || act === 'joy' || act === 'dance'
+
+const carPose = (pose: Pose, life: Life, situation: Situation): Pose => {
+  const progress = life.act ? life.actTick / ACT_TICKS[life.act] : 0
+  const parked = { ...pose, turn: pose.turn + CAR_TURN, hop: pose.hop + (isDriving(life, situation) ? Math.abs(swing(life.tick, 2.5)) * 0.012 : 0) }
+
+  if (life.act === 'wave') return { ...parked, eyeOpen: life.actTick % 8 < 4 ? SHUT : 1.1 }
+  if (life.act === 'joy') return { ...parked, turn: parked.turn + (1 - Math.cos(progress * Math.PI)) * Math.PI }
+  if (life.act === 'listen') return { ...parked, lean: Math.sin(progress * Math.PI) * 0.14 }
+
+  return parked
 }
 
 const raiseArm = (angle: number) => {
@@ -184,7 +215,10 @@ export const placeParts = (life: Life, situation: Situation) => {
   const turnFor = (joint: string): Matrix => {
     const side = joint.endsWith('_left') ? -1 : 1
 
+    if (joint.startsWith('wheel')) return isDriving(life, situation) ? pitchBy(life.tick * WHEEL_SPEED) : IDENTITY
     if (joint === 'head') return chain(yawBy(pose.headTurn), pitchBy(pose.headNod), rollBy(pose.headTilt))
+    if (joint === 'headphones') return move(0, 0, -HEADPHONES_DROP * surpriseOf(life))
+    if (joint === 'brow_right') return move(0, 0, BROW_RISE * surpriseOf(life))
     if (joint === 'tail') return yawBy(pose.tailWag)
     if (joint.startsWith('ear')) return rollBy(side * pose.earLift)
     if (joint.startsWith('wing')) return rollBy(side * pose.wingLift)
@@ -198,13 +232,13 @@ export const placeParts = (life: Life, situation: Situation) => {
   return (parts: readonly Part[]) => {
     const pivotOf = (joint: string) => parts.find(part => part.joint === joint)?.pivot ?? [0, 0, 0]
     const local = (joint: string) => around(pivotOf(joint), turnFor(joint))
-    const head = chain(root, local('head'))
+    const head = situation.kind === 'car' ? root : chain(root, local('head'))
 
     return ({ joint }: Part): Matrix => {
       const known = pivots.get(joint)
       if (known) return known
 
-      const isOnHead = joint.startsWith('eye') || joint.startsWith('ear')
+      const isOnHead = /^(eye|ear|brow|headphones)/.test(joint)
       const matrix = joint === 'head' ? head : chain(isOnHead ? head : root, local(joint))
       pivots.set(joint, matrix)
 
@@ -218,15 +252,18 @@ export const rise = (text: string, color: string, tick: number, starts: readonly
     .filter(([, , delay]) => tick >= delay && tick < delay + 12)
     .map(([x, y, delay]) => ({ text, color, x: x + Math.sin((tick - delay) * 0.6) * 0.03, y: y - (tick - delay) * 0.02 }))
 
-export const glyphsOf = (life: Life, element: Element | null): Glyph[] => {
+export const glyphsOf = (life: Life, element: Element | null, { kind, isWorking }: Situation): Glyph[] => {
   const { glyph, color } = sparkOf(element)
 
   if (life.isAsleep) return rise('z', SLEEPY, life.tick % 30, [[0.72, 0.28, 0], [0.82, 0.22, 10], [0.76, 0.3, 18]])
   if (life.act === 'cuddle' || life.act === 'giggle') return rise('♥', HEART, life.actTick, [[0.15, 0.35, 0], [0.86, 0.3, 4], [0.24, 0.24, 9]])
   if (life.act === 'joy' || life.act === 'hatch') return rise(glyph, color, life.actTick, [[0.1, 0.4, 0], [0.9, 0.35, 2], [0.2, 0.24, 6], [0.8, 0.24, 10]])
   if (life.act === 'dance') return rise('♪', SPARK, life.actTick % 18, [[0.12, 0.35, 0], [0.88, 0.3, 6]])
+  if (life.act === 'startle' && kind === 'car') return rise('●', SMOKE, life.actTick, [[0.2, 0.5, 0], [0.28, 0.42, 2], [0.14, 0.4, 4]])
+  if (life.act === 'startle' && kind === 'wtf') return ['#', '@', '!', '%'].map((text, index) => ({ text, color: CURSE, x: 0.7 + index * 0.08, y: 0.12 }))
   if (life.act === 'startle') return [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }]
   if (life.act === 'listen') return [{ text: '?', color: SLEEPY, x: 0.86, y: 0.14 }]
+  if (kind === 'car' && isWorking && !life.act) return rise('•', SMOKE, life.tick % 16, [[0.9, 0.75, 0], [0.94, 0.7, 5]])
   if (element && !life.act) return rise(glyph, color, life.tick % AURA_TICKS, [[0.12, 0.5, 0], [0.9, 0.42, 5]])
 
   return []

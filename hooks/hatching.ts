@@ -82,6 +82,6 @@ export const hatchScene = (life: Life, situation: Situation, element: Element | 
   return {
     parts: [...egg, ...buddy],
     place: (part: Part) => (eggParts.has(part) ? placeEgg(part) : placeBuddy(part)),
-    glyphs: glyphsOf(hatchling, element),
+    glyphs: glyphsOf(hatchling, element, situation),
   }
 }

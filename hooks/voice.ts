@@ -1,5 +1,6 @@
 import type { Identity } from '../types'
 import { ELEMENTS } from './elements'
+import { KINDS } from './kinds'
 
 export type Bond = { pets: number; turns: number; lastSeenAt: number }
 export type Occasion = 'hello' | 'return' | 'hatch' | 'done' | 'error' | 'pet' | 'tickle' | 'mention' | 'meet' | 'morning' | 'night' | 'rest'
@@ -21,7 +22,9 @@ const LINES: Record<Occasion, { kind: readonly string[]; cheeky: readonly string
   mention: { kind: ['You said my name!', 'I am listening!'], cheeky: ['Yes? I was busy.', 'That is me!'] },
 }
 
-export const pickLine = (occasion: Occasion, { stats, element }: Identity) => {
+export const pickLine = (occasion: Occasion, { stats, element, kind = 'creature' }: Identity) => {
+  const ownLines = KINDS[kind].lines?.[occasion]
+  if (ownLines) return ownLines[Math.floor(Math.random() * ownLines.length)] ?? null
   if (occasion === 'hatch' && element) return ELEMENTS[element].hatchLine
 
   const lines = LINES[occasion][stats.cheek > 55 ? 'cheeky' : 'kind']
@@ -35,11 +38,14 @@ const strengthOf = (value: number) => {
   return value >= 35 ? 'medium' : 'low'
 }
 
+export const natureOf = ({ kind = 'creature' }: Identity) => KINDS[kind].nature
+
 export const describeSelf = (identity: Identity, bond: Bond) =>
   [
     `You are ${identity.name}, a ${identity.species}: a tiny pet that lives beside the message box in a developer's terminal.`,
     `You are ${identity.traits.join(' and ')}. Your habit: ${identity.quirk}. You love ${identity.loves}. You fear ${identity.fears}.`,
     ...(identity.element ? [`Your element is ${identity.element}: you are ${ELEMENTS[identity.element].nature}. Let it color your words.`] : []),
+    ...(natureOf(identity) ? [natureOf(identity)] : []),
     `Your stats: ${Object.entries(identity.stats).map(([stat, value]) => `${stat} ${strengthOf(value)}`).join(', ')}.`,
     `The developer petted you ${bond.pets} times and you saw ${bond.turns} turns of work together. More of both makes you more familiar and warm.`,
     'You are not Claude. Claude is the large helper that does the work, and you watch it.',
@@ -84,7 +90,7 @@ export const describeCard = (identity: Identity, bond: Bond) => [
   `Petted ${bond.pets} times · ${bond.turns} turns together`,
 ]
 
-export const titleOf = ({ name, species, element, rarity }: Identity) => [`${name} the ${species}`, element, rarity].filter(Boolean).join(' · ')
+export const titleOf = ({ name, species, element, rarity, kind }: Identity) => [`${name} the ${species}`, kind === 'wtf' && 'WTF', element, rarity].filter(Boolean).join(' · ')
 
 export const drawCard = (identity: Identity, bond: Bond) =>
   [

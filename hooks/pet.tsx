@@ -1,6 +1,6 @@
 import type { ClientModule } from 'claude-code'
 
-import type { Cue, Element, PackedModel, Stats } from '../types'
+import type { Cue, Element, Kind, PackedModel, Stats } from '../types'
 import { ACT_TICKS, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct } from './behavior'
 import type { Life, Situation } from './behavior'
 import { hatchScene } from './hatching'
@@ -16,6 +16,7 @@ export type PetProps = {
   isEgg: boolean
   model?: PackedModel
   element: Element | null
+  kind: Kind
   cue: Cue | null
   isWorking: boolean
   isTyping: boolean
@@ -62,11 +63,11 @@ const bodyPartsOf = ({ buddyId, model, isEgg, element }: PetProps) => {
 const sceneOf = ({ life, situation }: Body, { isEgg, element }: PetProps, parts: readonly Part[]) => {
   if (!isEgg && life.act === 'crack') return hatchScene(life, situation, element, crackingEggOf(element), parts)
 
-  return { parts, place: placeParts(life, situation)(parts), glyphs: glyphsOf(life, element) }
+  return { parts, place: placeParts(life, situation)(parts), glyphs: glyphsOf(life, element, situation) }
 }
 
-const situationOf = ({ isWorking, isTyping, isTalking, stats }: PetProps, pointer: Situation['pointer']): Situation => ({
-  isWorking, isTyping, isTalking, stats, pointer,
+const situationOf = ({ isWorking, isTyping, isTalking, stats, isEgg, kind }: PetProps, pointer: Situation['pointer']): Situation => ({
+  isWorking, isTyping, isTalking, stats, pointer, kind: isEgg ? 'creature' : kind,
 })
 
 const FRIEND_AT = { left: { x: -0.05, y: 0.35 }, right: { x: 1.05, y: 0.35 } } as const

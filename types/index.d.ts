@@ -1,5 +1,6 @@
 export type Stats = { energy: number; curiosity: number; kindness: number; cheek: number; courage: number }
 export type Element = 'water' | 'fire' | 'grass' | 'light' | 'chaos' | 'electric' | 'ice' | 'rock'
+export type Kind = 'creature' | 'car' | 'muse' | 'imp' | 'wtf'
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'legendary'
 
 export type Identity = {
@@ -9,6 +10,7 @@ export type Identity = {
   look: string
   rarity: Rarity
   element?: Element
+  kind?: Kind
   traits: [string, string]
   quirk: string
   loves: string
