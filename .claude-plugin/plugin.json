@@ -1,6 +1,6 @@
 {
   "name": "better-buddy",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "A 3D virtual pet for Claude Code. Hatch a terminal buddy with its own creature, personality and voice.",
   "author": { "name": "Hikmat", "url": "https://github.com/The-Hasanov" },
   "homepage": "https://github.com/The-Hasanov/better-buddy",

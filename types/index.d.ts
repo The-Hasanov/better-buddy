@@ -43,6 +43,7 @@ declare module 'claude-code' {
       isTyping: boolean
       egg: Identity | null
       isEggReady: boolean
+      isEggWarm: boolean
       isGiftHere: boolean
       stage: Stage | null
       buddies: Identity[]

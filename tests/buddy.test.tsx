@@ -66,7 +66,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const blits: string[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
-  const terminal = { sessionId: 'session-1', blitMs: 0 }
+  const terminal = { sessionId: 'session-1', blitMs: 0, isHatcherStopped: false }
   on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
   on('store.set', (_, e) => {
     stored.set(e.key, e.value)
@@ -130,7 +130,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   })
   on('ui.focus', { plugin: '*' }, () => ({ value: {} }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
-  on('agent.list', () => ({ value: [] }) as never)
+  on('agent.list', () => ({ value: spawned.map(type => ({ type, taskStatus: terminal.isHatcherStopped ? 'killed' : 'running' })) }) as never)
   on('agent.spawn', (_, e) => {
     spawned.push((e as unknown as { subagent_type: string }).subagent_type)
     return { model: 'test', agentId: 'hatcher-1' }
@@ -344,6 +344,82 @@ test('a new egg waits beside the prompt, and the full screen shows a hatchling w
   expect(await wordsOnPlayground(pane)).toContain('Mochi')
   await pane.unmount()
   await band.unmount()
+  await cell.unmount()
+})
+
+test('the command never starts an egg when a buddy is on the disk, also when the plugin did not wake', async ($, on) => {
+  const { clock, spawned, opened, files } = setUp(on, hatched())
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+
+  expect('egg/identity.json' in files).toBe(false)
+  expect(spawned.length).toBe(0)
+  expect(opened.length).toBe(1)
+})
+
+test('the buddy comes back after /resume, whose event still has the old session', async ($, on) => {
+  const { clock, terminal, files } = setUp(on, {})
+  await $.session.start(begin)
+  await settle(clock)
+  Object.assign(files, hatched())
+  await $.classic.SessionStart({ source: 'resume' })
+  terminal.sessionId = 'resumed-session'
+  const cell = await $.ui.mount(CELL)
+  await settle(clock)
+
+  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  await cell.unmount()
+})
+
+test('when the hatcher stops, the buddy comes back beside the prompt, and Enter on the egg continues the work', async ($, on) => {
+  const { clock, spawned, toasts, terminal } = setUp(on, hatched())
+  const pane = await openPlaygroundPane($, clock)
+  const chooseTheEgg = async () => {
+    await pane.key({ key: 'right', in: 'pad' })
+    await settle(clock)
+    await pane.key({ key: 'return', in: 'pad' })
+    await settle(clock)
+  }
+  await chooseTheEgg()
+  const cell = await $.ui.mount(CELL)
+  await clock.advance(2_100)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
+
+  terminal.isHatcherStopped = true
+  await clock.advance(2_100)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeUndefined()
+  expect(toasts.filter(text => text.includes('The egg stopped')).length).toBe(1)
+
+  await pane.unmount()
+  const again = await openPlaygroundPane($, clock)
+  await again.key({ key: 'right', in: 'pad' })
+  await settle(clock)
+  expect(await again.find({ type: 'Text', text: /does not grow in this session/ })).toBeDefined()
+  await again.key({ key: 'return', in: 'pad' })
+  await settle(clock)
+  expect(spawned.length).toBe(2)
+  await again.unmount()
+  await cell.unmount()
+})
+
+test('an egg of a different session does not cover the buddy, but it calls the user when it is ready', async ($, on) => {
+  const { clock, spawned, toasts, files } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'other', name: 'Nori' }) })
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await clock.advance(4_200)
+  await settle(clock)
+  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
+  expect(spawned.length).toBe(0)
+  expect(toasts.length).toBe(0)
+
+  files['egg/model.json'] = JSON.stringify(DUMPLING)
+  await clock.advance(2_100)
+  await settle(clock)
+  expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
   await cell.unmount()
 })
 
