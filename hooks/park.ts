@@ -14,6 +14,7 @@ import type { Player, Spot, World } from './play'
 import { shineOf, sparksAround } from './rarity'
 import { EMPTY, packColor, sampleParts, toCell } from './render'
 import type { Cell, Glyph, Size } from './render'
+import { placeWithSmoke } from './smoke'
 
 export type Tag = { label: string; color: string; kind: Kind; element: Element | null; rarity: Rarity; size: BuddySize }
 export type Egg = { tag: Tag; life: Life; parts: readonly Part[] }
@@ -213,9 +214,9 @@ const placePlayer = (player: Player, parts: readonly Part[], { kind, size }: Tag
   const growth = GROWTH[size]
   const situation: Situation = { isWorking: false, isTyping: false, isTalking: player.id === talkingId, pointer: null, stats: player.stats, stride: player.stride, kind }
   const stance = chain(stretch(growth, growth, growth), rollBy(player.roll), yawBy(player.facing))
-  const place = placeParts(player.life, situation)(parts)
+  const scene = placeWithSmoke(parts, player.life, situation)
 
-  return (part: Part) => chain(stance, place(part))
+  return { parts: scene.parts, place: (part: Part) => chain(stance, scene.place(part)) }
 }
 
 const dropShadow = (samples: Int32Array, ground: Ground, spot: Spot, z: number, radius: number) => {
@@ -241,8 +242,7 @@ const refreshPortraits = ({ world, bodies, tags, talkingId }: Cast, ground: Grou
   stalest.forEach((player, at) => {
     if (at >= MOST_FRESH_PLAYERS && portraits.has(player.id)) return
 
-    const parts = bodies.get(player.id)!
-    const place = placePlayer(player, parts, tags.get(player.id)!, talkingId)
+    const { parts, place } = placePlayer(player, bodies.get(player.id)!, tags.get(player.id)!, talkingId)
     portraits.set(player.id, { sprite: drawSprite(unitAt(ground, player), parts, place, PLAYER_BOX), paintedAt: paintings })
   })
 }
@@ -341,7 +341,7 @@ const overlayFor = ({ world, tags, egg, eggId, giftId, selectedId }: Cast, areas
     const area = areas.find(({ id }) => id === player.id)
     const isExpressive = player.life.act !== null || player.life.isAsleep
     if (area) floatGlyphs(sparksAround(shineOf(tags.get(player.id)?.rarity ?? null), player.life.tick), area)
-    if (area && isExpressive) floatGlyphs(glyphsOf(player.life, tags.get(player.id)?.element ?? null, { kind: tags.get(player.id)?.kind, isWorking: false }), area)
+    if (area && isExpressive) floatGlyphs(glyphsOf(player.life, tags.get(player.id)?.element ?? null), area)
   }
   const nestArea = areas.find(({ id }) => id === eggId)
   if (nestArea) floatGlyphs(sparksAround(shineOf(egg.tag.rarity), world.tick), nestArea)

@@ -15,6 +15,7 @@ import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
+import { placeWithSmoke } from '../hooks/smoke'
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { buildCar, CARS } from '../hooks/car'
@@ -1123,6 +1124,25 @@ test('each car style has a body, eyes, pupils and four wheels that turn only whi
     expect(placeWheel(true)[9]).not.toBe(placeWheel(false)[9])
     expect(placeWheel(false, 1)[9]).not.toBe(placeWheel(false)[9])
   }
+})
+
+test('only a car smokes: from the exhaust, from the tires and from the hood', () => {
+  const parts = unpackModel(buildCar({ id: 'car', species: 'sedan', paint: 'blue' }))
+  const puffsOf = (life: ReturnType<typeof newborn>, situation: Partial<Situation> = {}) => {
+    const scene = placeWithSmoke(parts, life, { ...CALM, kind: 'car', ...situation })
+
+    return scene.parts.slice(parts.length).map(part => ({ color: part.color.join(), height: scene.place(part)[11] }))
+  }
+  const acting = (act: Act) => ({ ...startAct(newborn(), act), actTick: 7 })
+  const exhaust = puffsOf({ ...newborn(), tick: 7 }, { isWorking: true })
+
+  expect(puffsOf(newborn())).toEqual([])
+  expect(exhaust.length > 2).toBe(true)
+  expect(puffsOf({ ...newborn(), tick: 7 }, { stride: 1 }).length).toBe(exhaust.length)
+  expect(puffsOf(acting('joy')).length).toBe(8)
+  expect(puffsOf(acting('startle')).every(({ height }) => height > 0.4)).toBe(true)
+  expect(new Set([exhaust, puffsOf(acting('joy')), puffsOf(acting('startle'))].map(([puff]) => puff!.color)).size).toBe(3)
+  expect(puffsOf(acting('joy'), { kind: 'creature' })).toEqual([])
 })
 
 test('the bodies that code builds are small enough for one message to the screen', () => {

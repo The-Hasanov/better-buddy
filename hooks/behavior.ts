@@ -43,7 +43,6 @@ const CAR_GAZE = 0.12
 const WHEEL_SPEED = 0.45
 const HEADPHONES_DROP = 0.2
 const BROW_RISE = 0.045
-const SMOKE = '#a8a8b0'
 const STRIDE_SPEED = 0.9
 const WAVE_LENGTH = 0.6
 const BEHIND_HEAD = 0.14
@@ -279,7 +278,7 @@ const musePose = (pose: Pose, life: Life, { isWorking }: Situation): Pose => {
 
 const surpriseOf = ({ act, actTick }: Life) => (act === 'startle' ? Math.sin((actTick / ACT_TICKS.startle) * Math.PI) : 0)
 
-const isDriving = ({ act }: Life, { isWorking, stride = 0 }: Situation) => isWorking || stride > 0 || act === 'joy' || act === 'dance'
+export const isDriving = ({ act }: Life, { isWorking, stride = 0 }: Situation) => isWorking || stride > 0 || act === 'joy' || act === 'dance'
 
 const carPose = (pose: Pose, life: Life, situation: Situation): Pose => {
   const progress = life.act ? life.actTick / ACT_TICKS[life.act] : 0
@@ -389,20 +388,18 @@ const dozeGlyphs = (tick: number): Glyph[] => {
   return tick < WAKE_TICK + 8 ? [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }] : []
 }
 
-export const glyphsOf = (life: Life, element: Element | null, { kind, isWorking }: Pick<Situation, 'kind' | 'isWorking'> = { isWorking: false }): Glyph[] => {
+export const glyphsOf = (life: Life, element: Element | null): Glyph[] => {
   const { glyph, color } = sparkOf(element)
 
   if (life.isAsleep) return rise('z', SLEEPY, life.tick % 30, [[0.72, 0.28, 0], [0.82, 0.22, 10], [0.76, 0.3, 18]])
   if (life.act === 'cuddle' || life.act === 'giggle') return rise('♥', HEART, life.actTick, [[0.15, 0.35, 0], [0.86, 0.3, 4], [0.24, 0.24, 9]])
   if (life.act === 'joy' || life.act === 'hatch') return rise(glyph, color, life.actTick, [[0.1, 0.4, 0], [0.9, 0.35, 2], [0.2, 0.24, 6], [0.8, 0.24, 10]])
   if (life.act === 'dance') return rise('♪', SPARK, life.actTick % 18, [[0.12, 0.35, 0], [0.88, 0.3, 6]])
-  if (life.act === 'startle' && kind === 'car') return rise('●', SMOKE, life.actTick, [[0.2, 0.5, 0], [0.28, 0.42, 2], [0.14, 0.4, 4]])
   if (life.act === 'startle') return [{ text: '!', color: SPARK, x: 0.86, y: 0.14 }]
   if (life.act === 'listen') return [{ text: '?', color: SLEEPY, x: 0.86, y: 0.14 }]
   if (life.act === 'sneeze') return sneezeSparks(glyph, color, life.actTick)
   if (life.act === 'butterfly') return [{ text: life.actTick % 4 < 2 ? '⋈' : '×', color: BUTTERFLY, ...butterflyAt(life.actTick) }]
   if (life.act === 'doze') return dozeGlyphs(life.actTick)
-  if (kind === 'car' && isWorking && !life.act) return rise('•', SMOKE, life.tick % 16, [[0.9, 0.75, 0], [0.94, 0.7, 5]])
   if (element && !life.act) return rise(glyph, color, life.tick % AURA_TICKS, [[0.12, 0.5, 0], [0.9, 0.42, 5]])
 
   return []

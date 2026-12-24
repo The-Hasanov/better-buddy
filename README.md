@@ -58,7 +58,7 @@ The `.stl` file has small holes. Repair it in your slicer before you print.
 
 A gift box waits on the playground. Select it, then press `Enter` or click it again: a small living car comes out. You can open the gift one time only.
 
-The car has eyes in its windshield and a smile on its bumper. Its wheels turn while Claude works, it smokes at errors, and it spins when a turn ends well. Select it on the playground to change its look:
+The car has eyes in its windshield and a smile on its bumper. While Claude works, its wheels turn and the exhaust makes small clouds. At an error, dark smoke comes out of the hood. When a turn ends well, it spins and the tires smoke. Select it on the playground to change its look:
 
 | Key | Result |
 |---|---|

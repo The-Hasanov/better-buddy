@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { CarLook, Cue, Element, Kind, PackedModel, Rarity, Stats } from '../types'
-import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, TICKS_PER_DRAWING_SLOW, ticksIn, ticksPerDrawing } from './behavior'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, TICKS_PER_DRAWING_SLOW, ticksIn, ticksPerDrawing } from './behavior'
 import type { Life, Situation } from './behavior'
 import { buildCar } from './car'
 import { buildGift, buildOpeningGift } from './gift'
@@ -10,6 +10,7 @@ import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
 import type { Part } from './mesh'
 import { renderParts } from './render'
 import type { Size } from './render'
+import { placeWithSmoke } from './smoke'
 
 export type Tap = 'pet' | 'none'
 
@@ -66,7 +67,7 @@ const bodyPartsOf = ({ buddyId, model, isEgg, element, kind, car }: PetProps) =>
 const sceneOf = ({ life, situation }: Body, { isEgg, element, kind, rarity }: PetProps, parts: readonly Part[]) => {
   if (!isEgg && life.act === 'crack') return hatchScene(life, situation, element, rarity, openingOf({ kind, element }), parts)
 
-  return { parts, place: placeParts(life, situation)(parts), glyphs: glyphsOf(life, element, situation) }
+  return { ...placeWithSmoke(parts, life, situation), glyphs: glyphsOf(life, element) }
 }
 
 const situationOf = ({ isWorking, isTyping, isTalking, stats, isEgg, kind }: PetProps, pointer: Situation['pointer']): Situation => ({

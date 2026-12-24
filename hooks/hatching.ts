@@ -1,5 +1,5 @@
 import type { Element, Rarity } from '../types'
-import { ACT_TICKS, glyphsOf, placeParts, REVEAL_TICK, rise } from './behavior'
+import { ACT_TICKS, glyphsOf, REVEAL_TICK, rise } from './behavior'
 import type { Life, Situation } from './behavior'
 import { sparkOf } from './elements'
 import { around, chain, IDENTITY, move, rollBy, stretch, yawBy } from './matrix'
@@ -7,6 +7,7 @@ import type { Matrix, Vector } from './matrix'
 import type { Part } from './mesh'
 import { placeRays, raysOf, shineOf, sparksAround } from './rarity'
 import type { Glyph } from './render'
+import { placeWithSmoke } from './smoke'
 
 const CRACK_STARTS: Readonly<Record<string, number>> = { crack1: 6, crack2: 16, crack3: 25 }
 const OPEN_TICK = 31
@@ -94,12 +95,12 @@ const hatchWithoutShine = (life: Life, situation: Situation, element: Element | 
   }
 
   const hatchling: Life = { ...life, act: 'hatch', actTick: Math.min(tick - REVEAL_TICK, ACT_TICKS.hatch) }
-  const placeBuddy = placeParts(hatchling, situation)(buddy)
+  const { parts: body, place: placeBuddy } = placeWithSmoke(buddy, hatchling, situation)
   const eggParts = new Set(egg)
 
   return {
-    parts: [...egg, ...buddy],
+    parts: [...egg, ...body],
     place: (part: Part) => (eggParts.has(part) ? placeEgg(part) : placeBuddy(part)),
-    glyphs: glyphsOf(hatchling, element, situation),
+    glyphs: glyphsOf(hatchling, element),
   }
 }
