@@ -2,10 +2,10 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import type { Act, Identity, Rarity } from '../types'
+import type { Act, Identity, Kind, Rarity } from '../types'
 import { ACT_TICKS, glyphsOf, liveOneTick, newborn, placeParts, startAct, ticksPerDrawing } from '../hooks/behavior'
 import { hatchScene } from '../hooks/hatching'
-import { buildCrackingEgg, unpackModel } from '../hooks/mesh'
+import { buildCrackingEgg, isPackedModel, unpackModel } from '../hooks/mesh'
 import { shineOf, sparksAround } from '../hooks/rarity'
 import type { Situation } from '../hooks/behavior'
 import { ASH_TICKS, burnAway, scatterAshes } from '../hooks/ashes'
@@ -15,9 +15,14 @@ import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
+import { placeWithSmoke } from '../hooks/smoke'
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
-import { cleanLine } from '../hooks/voice'
+import { buildCar, CARS } from '../hooks/car'
+import { buildImp, buildMuse } from '../hooks/characters'
+import { KINDS } from '../hooks/kinds'
+import { inventTalk } from '../hooks/social'
+import { cleanLine, describeSelf, pickLine } from '../hooks/voice'
 import { wishIn } from '../hooks/wishes'
 import { DUMPLING } from './dumpling'
 
@@ -60,7 +65,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const opened: { id: string; placement?: string }[] = []
   const blits: string[] = []
   const stored = new Map<string, unknown>()
-  const disk = { isLocked: false, beforeRead: Promise.resolve(), onForget: () => {} }
+  const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
   const terminal = { sessionId: 'session-1', blitMs: 0 }
   on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
   on('store.set', (_, e) => {
@@ -83,7 +88,9 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   })
   on('fs.write', (_, e) => {
     const { base64 } = e as { base64?: string }
-    files[nameOf(e.path)] = base64 ?? String((e as { text?: string; content?: string }).text ?? (e as { content?: string }).content)
+    const content = base64 ?? String((e as { text?: string; content?: string }).text ?? (e as { content?: string }).content)
+    const isEggIdentity = nameOf(e.path) === 'egg/identity.json'
+    files[nameOf(e.path)] = isEggIdentity ? JSON.stringify({ ...JSON.parse(content), kind: disk.eggKind }) : content
     return { value: {} } as never
   })
   on('fs.remove', (_, e) => {
@@ -521,7 +528,7 @@ test('a narrow terminal still shows the stats and the plan limits', async ($, on
   expect(await narrow.find({ type: 'Text', text: /Energy 50 · Curiosity 50/ })).toBeDefined()
   await narrow.key({ key: 'left', in: 'pad' })
   await settle(clock)
-  expect(await narrow.find({ type: 'Text', text: /plan limits/ })).toBeDefined()
+  expect(await narrow.find({ type: 'Text', text: /one time only/ })).toBeDefined()
   await narrow.unmount()
 })
 
@@ -1099,4 +1106,174 @@ test('a line from the model is short and clean', () => {
   expect(cleanLine('"Hello there."\nmore')).toBe('Hello there.')
   expect(cleanLine('-')).toBe(null)
   expect((cleanLine('word '.repeat(40)) ?? '').length <= 65).toBe(true)
+})
+
+const LARGEST_MESSAGE = 95_000
+
+test('each car style has a body, eyes, pupils and four wheels that turn only while it drives', () => {
+  expect(CARS.map(([style]) => style)).toEqual(['SUV', 'sedan', 'muscle car', 'sports car', 'Formula 1 car'])
+  for (const [species] of CARS) {
+    const model = buildCar({ id: 'car', species, paint: 'blue' })
+    const parts = unpackModel(model)
+    const wheel = parts.find(({ joint }) => joint === 'wheel_fl')!
+    const life = { ...newborn(), tick: 5 }
+    const placeWheel = (isWorking: boolean, stride = 0) => placeParts(life, { ...CALM, kind: 'car', isWorking, stride })(parts)(wheel)
+
+    expect(new Set(parts.map(({ joint }) => joint))).toEqual(new Set(['body', 'eye', 'pupil', 'wheel_fl', 'wheel_fr', 'wheel_bl', 'wheel_br']))
+    expect(isPackedModel(model)).toBe(true)
+    expect(placeWheel(true)[9]).not.toBe(placeWheel(false)[9])
+    expect(placeWheel(false, 1)[9]).not.toBe(placeWheel(false)[9])
+  }
+})
+
+test('only a car smokes: from the exhaust, from the tires and from the hood', () => {
+  const parts = unpackModel(buildCar({ id: 'car', species: 'sedan', paint: 'blue' }))
+  const puffsOf = (life: ReturnType<typeof newborn>, situation: Partial<Situation> = {}) => {
+    const scene = placeWithSmoke(parts, life, { ...CALM, kind: 'car', ...situation })
+
+    return scene.parts.slice(parts.length).map(part => ({ color: part.color.join(), height: scene.place(part)[11] }))
+  }
+  const acting = (act: Act) => ({ ...startAct(newborn(), act), actTick: 7 })
+  const exhaust = puffsOf({ ...newborn(), tick: 7 }, { isWorking: true })
+
+  expect(puffsOf(newborn())).toEqual([])
+  expect(exhaust.length > 2).toBe(true)
+  expect(puffsOf({ ...newborn(), tick: 7 }, { stride: 1 }).length).toBe(exhaust.length)
+  expect(puffsOf(acting('joy')).length).toBe(8)
+  expect(puffsOf(acting('startle')).every(({ height }) => height > 0.4)).toBe(true)
+  expect(new Set([exhaust, puffsOf(acting('joy')), puffsOf(acting('startle'))].map(([puff]) => puff!.color)).size).toBe(3)
+  expect(puffsOf(acting('joy'), { kind: 'creature' })).toEqual([])
+})
+
+test('the bodies that code builds are small enough for one message to the screen', () => {
+  const bodies = [buildMuse(MOCHI), buildImp(MOCHI), ...CARS.map(([species]) => buildCar({ id: 'car', species }))]
+
+  for (const body of bodies) expect(JSON.stringify(body).length < LARGEST_MESSAGE).toBe(true)
+})
+
+test('the keys change the color and the style of a car, and the files keep them', async ($, on) => {
+  const car: Identity = { ...rollIdentity(() => 0, 0, 'gift'), name: 'Turbo' }
+  const { clock, files } = setUp(on, { 'identity.json': JSON.stringify(car), 'model.json': JSON.stringify(buildCar(car)) })
+  const pane = await openPlaygroundPane($, clock)
+  const saved = () => JSON.parse(files['identity.json']!) as Identity
+  expect([saved().paint, saved().species]).toEqual(['red', 'SUV'])
+
+  await pane.key({ key: 'c', in: 'pad' })
+  await settle(clock)
+  await pane.press({ key: 'style' })
+  await settle(clock)
+
+  expect([saved().paint, saved().species]).toEqual(['orange', 'sedan'])
+  expect(files['model.json']).toBe(JSON.stringify(buildCar(saved())))
+  expect(await pane.find({ type: 'Text', text: /new look: orange sedan/ })).toBeDefined()
+
+  for (let press = 0; press < 4; press += 1) {
+    await pane.key({ key: 't', in: 'pad' })
+    await settle(clock)
+  }
+  expect(saved().species).toBe('SUV')
+  await pane.unmount()
+})
+
+test('an animal has no color or style button', async ($, on) => {
+  const { clock, files } = setUp(on, hatched())
+  const pane = await openPlaygroundPane($, clock)
+  const before = files['identity.json']
+  await pane.key({ key: 'c', in: 'pad' })
+  await pane.key({ key: 't', in: 'pad' })
+  await settle(clock)
+
+  expect(await pane.find({ type: 'Button', key: 'paint' })).toBeUndefined()
+  expect(files['identity.json']).toBe(before)
+  await pane.unmount()
+})
+
+for (const kind of ['muse', 'imp'] as const) test(`an egg can contain the ${kind}, and it opens at once without the hatcher`, async ($, on) => {
+  const { clock, spawned, opened, disk, files } = setUp(on, {})
+  disk.eggKind = kind
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+
+  expect(spawned.length).toBe(0)
+  expect(opened.length).toBe(1)
+  expect('egg/model.json' in files).toBe(true)
+})
+
+test('an egg never contains a car, and a gift always does', () => {
+  const rolls = Array.from({ length: 1_000 }, (_, at) => () => at / 1_000)
+
+  expect(new Set(rolls.map(random => rollIdentity(random, 0).kind))).toEqual(new Set(['creature', 'muse', 'imp']))
+  expect(new Set(rolls.map(random => rollIdentity(random, 0, 'gift').kind))).toEqual(new Set(['car']))
+})
+
+test('the gift box gives a car one time only, and it does not touch the egg that grows', async ($, on) => {
+  const growingEgg = JSON.stringify({ ...rollIdentity(() => 0.2, 0), id: 'growing' })
+  const { clock, spawned, files, stored } = setUp(on, { ...hatched(), 'egg/identity.json': growingEgg })
+  const pane = await openPlaygroundPane($, clock)
+  expect(await wordsOnPlayground(pane)).toContain('A gift!')
+
+  await pane.key({ key: 'left', in: 'pad' })
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: /^A gift box$/ })).toBeDefined()
+  await Promise.all([pane.key({ key: 'return', in: 'pad' }), pane.key({ key: 'return', in: 'pad' })])
+  await settle(clock)
+
+  const car = JSON.parse(files['identity.json']!) as Identity
+  expect(car.kind).toBe('car')
+  expect(stored.get('isGiftOpened')).toBe(true)
+  expect(spawned.length).toBe(0)
+  expect(files['egg/identity.json']).toBe(growingEgg)
+  expect(Object.keys(files).filter(name => name.startsWith('friends/') && name.endsWith('identity.json')).length).toBe(1)
+
+  await pane.advance(200)
+  await settle(clock)
+  await pane.advance(4_500)
+  await settle(clock)
+  expect(await pane.find({ type: 'Text', text: new RegExp(`${car.name} the`) })).toBeDefined()
+
+  await pane.advance(3_000)
+  await settle(clock)
+  expect(await wordsOnPlayground(pane)).toContain(car.name)
+  expect(await wordsOnPlayground(pane)).not.toContain('A gift!')
+  expect(files['egg/identity.json']).toBe(growingEgg)
+  await pane.unmount()
+})
+
+test('a car plays on the playground, and a taken car name becomes a different car name', async ($, on) => {
+  const car = { ...rollIdentity(() => 0.5, 0, 'gift'), name: 'Turbo' }
+  const { clock } = setUp(on, { 'identity.json': JSON.stringify(car), 'model.json': JSON.stringify(buildCar(car)) })
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+
+  expect(await wordsOnPlayground(pane)).toContain('Turbo')
+  expect(pickFreeName('Turbo', ['Turbo'], () => 0, 'car')).toBe('Bolt')
+  await pane.unmount()
+})
+
+test('a car talks about roads, and an animal does not', () => {
+  expect(KINDS.car.lines!.error).toContain(pickLine('error', { ...MOCHI, kind: 'car' })!)
+  expect(KINDS.car.lines!.error).not.toContain(pickLine('error', MOCHI)!)
+  expect(describeSelf({ ...MOCHI, kind: 'car' }, { pets: 0, turns: 0, catches: 0, apples: 0, lastSeenAt: 0 })).toContain('tiny living car')
+})
+
+test('the muse takes her headphones off and raises one brow at an error', () => {
+  const parts = unpackModel(buildMuse({ ...MOCHI, kind: 'muse' }))
+  const heightOf = (joint: string, life = newborn()) => placeParts(life, { ...CALM, kind: 'muse' })(parts)(parts.find(part => part.joint === joint)!)[11]
+  const startled = { ...newborn(), act: 'startle' as const, actTick: 7 }
+  const riseOf = (joint: string) => heightOf(joint, startled) - heightOf(joint)
+
+  expect(riseOf('headphones') < riseOf('head') - 0.15).toBe(true)
+  expect(riseOf('brow_right') > riseOf('brow_left') + 0.03).toBe(true)
+  expect(isPackedModel(buildImp({ ...MOCHI, kind: 'imp' }))).toBe(true)
+})
+
+test('the imp and the muse argue when they meet', async $ => {
+  const [, answer] = await inventTalk($ as never, { ...MOCHI, kind: 'imp' }, { ...MOCHI, kind: 'muse' }, 0, false)
+
+  expect(['Nobody pushes on Friday.', 'Tests are for professionals.', 'Out. Now.']).toContain(answer)
 })

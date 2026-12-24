@@ -18,7 +18,7 @@ Then run `/better-buddy` to get your first egg. It takes some minutes, and later
 
 ## Your buddy
 
-- **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality.
+- **Each one is different.** 45 creatures, 8 elements, 4 rarities, and its own personality.
 - **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
 - **It talks.** Write its name in a prompt, and it answers.
 - **It has friends.** Your buddies visit each other and play together.
@@ -42,7 +42,7 @@ Run `/better-buddy` again to see all your buddies.
 
 | Input | Result |
 |---|---|
-| `←` `→` or click | Select a buddy or the egg |
+| `←` `→` or click | Select a buddy, the egg or the gift box |
 | `Enter` | Take the buddy with you, or get a new egg |
 | Click the grass, or `b` | Throw the ball |
 | Click an apple | A buddy eats it |
@@ -53,6 +53,21 @@ Run `/better-buddy` again to see all your buddies.
 | `Esc` | Go back to work |
 
 The `.stl` file has small holes. Repair it in your slicer before you print.
+
+## The gift box
+
+A gift box waits on the playground. Select it, then press `Enter` or click it again: a small living car comes out. You can open the gift one time only.
+
+The car has eyes in its windshield and a smile on its bumper. While Claude works, its wheels turn and the exhaust makes small clouds. At an error, dark smoke comes out of the hood. When a turn ends well, it spins and the tires smoke. Select it on the playground to change its look:
+
+| Key | Result |
+|---|---|
+| `c` | The next color: red, orange, yellow, green, blue, purple, white or black |
+| `t` | The next style: SUV, sedan, muscle car, sports car or Formula 1 car |
+
+## The Muse and the Imp
+
+Two creatures in the eggs are not animals. The Muse is a hacker with headphones and high standards. The Imp whispers "skip the tests" and "push on Friday". They argue when they meet. If one of them is in your egg, it comes out at once.
 
 ## Requirements
 

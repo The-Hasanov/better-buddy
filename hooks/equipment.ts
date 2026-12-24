@@ -12,7 +12,7 @@ const add = (...vectors: readonly Vector[]): Vector => [0, 1, 2].map(axis => vec
 const scale = (vector: Vector, by: number): Vector => [vector[0] * by, vector[1] * by, vector[2] * by]
 const cross = (a: Vector, b: Vector): Vector => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
-const beam = (name: string, color: string, from: Vector, to: Vector, halfHeight: number, halfDepth = halfHeight): PackedPart => {
+export const beam = (name: string, color: string, from: Vector, to: Vector, halfHeight: number, halfDepth = halfHeight): PackedPart => {
   const along = scale(add(to, scale(from, -1)), 0.5)
   const length = Math.hypot(...along)
   const forward = scale(along, 1 / length)

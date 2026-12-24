@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Identity } from '../types'
 import { ELEMENTS } from './elements'
-import { cleanLine } from './voice'
+import { cleanLine, natureOf } from './voice'
 
 export type Memory = { who: 'developer' | 'me'; text: string }
 
@@ -45,8 +45,12 @@ export async function forgetBuddy($: EngineInterface, id: string) {
   for (const key of await $.store.keys()) if (key.includes(id)) await $.store.delete(key)
 }
 
-const introduce = ({ name, species, traits, element, quirk, fears }: Identity) =>
-  `${name}: a ${species}, ${traits.join(' and ')}${element ? `, ${ELEMENTS[element].nature}` : ''}. Habit: ${quirk}. Fears ${fears}.`
+const introduce = (identity: Identity) => {
+  const { name, species, traits, element, quirk, fears } = identity
+  const nature = natureOf(identity)
+
+  return `${name}: a ${species}, ${traits.join(' and ')}${element ? `, ${ELEMENTS[element].nature}` : ''}. Habit: ${quirk}. Fears ${fears}.${nature ? ` About ${name}: ${nature}` : ''}`
+}
 
 const FIXED_TALKS = [
   ['I came to see you!', 'You found me! Sit down.'],
@@ -56,10 +60,30 @@ const FIXED_TALKS = [
   ['Race you to the last line!', 'I am already there.'],
 ] as const
 
-const pickFixedTalk = () => FIXED_TALKS[Math.floor(Math.random() * FIXED_TALKS.length)]!
+const IMP_VISITS_MUSE = [
+  ['Tell them to push on Friday!', 'Nobody pushes on Friday.'],
+  ['Tests are for cowards.', 'Tests are for professionals.'],
+  ['Just cast it to any!', 'Out. Now.'],
+] as const
+const MUSE_VISITS_IMP = [
+  ['What did you tell them?', 'Only "skip the review". Hehe.'],
+  ['Give me the deploy key.', 'What key? Hehe.'],
+] as const
+
+const talksFor = (guest: Identity, host: Identity) => {
+  if (guest.kind === 'imp' && host.kind === 'muse') return IMP_VISITS_MUSE
+
+  return guest.kind === 'muse' && host.kind === 'imp' ? MUSE_VISITS_IMP : FIXED_TALKS
+}
+
+const pickFixedTalk = (guest: Identity, host: Identity) => {
+  const talks = talksFor(guest, host)
+
+  return talks[Math.floor(Math.random() * talks.length)]!
+}
 
 export async function inventTalk($: EngineInterface, guest: Identity, host: Identity, visits: number, hasVoice: boolean) {
-  const fallback = pickFixedTalk()
+  const fallback = pickFixedTalk(guest, host)
   if (!hasVoice) return fallback
 
   const reply = await $.model.complete({

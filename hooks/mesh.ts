@@ -13,10 +13,11 @@ export type Part = {
   triangles: Uint16Array
 }
 
-const SIDED = ['eye', 'ear', 'wing', 'arm', 'leg']
+const SIDED = ['eye', 'ear', 'wing', 'arm', 'leg', 'brow']
 
 export const jointOf = (name: string) => {
   const [group = name, side = ''] = name.split('_')
+  if (group === 'wheel') return `${group}_${side}`
 
   return SIDED.includes(group) && (side === 'left' || side === 'right') ? `${group}_${side}` : group
 }
@@ -49,7 +50,7 @@ export const unpackModel = ({ unit, parts }: PackedModel): Part[] =>
 
     return {
       joint: jointOf(name),
-      isGlowing: name.startsWith('eye') || name === 'glow',
+      isGlowing: name.startsWith('eye') || name.startsWith('pupil') || name === 'glow',
       color: parseColor(color),
       pivot: pivot.map(value => value / unit) as unknown as Vector,
       positions,

@@ -1,13 +1,16 @@
 import type { ClientModule } from 'claude-code'
 
-import type { Cue, Element, PackedModel, Rarity, Stats } from '../types'
-import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, placeParts, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, TICKS_PER_DRAWING_SLOW, ticksIn, ticksPerDrawing } from './behavior'
+import type { CarLook, Cue, Element, Kind, PackedModel, Rarity, Stats } from '../types'
+import { ACT_TICKS, eggLife, FRAME_MS, glyphsOf, liveOneTick, newborn, REVEAL_TICK, startAct, TICKS_PER_DRAWING_AWAY, TICKS_PER_DRAWING_SLOW, ticksIn, ticksPerDrawing } from './behavior'
 import type { Life, Situation } from './behavior'
+import { buildCar } from './car'
+import { buildGift, buildOpeningGift } from './gift'
 import { hatchScene } from './hatching'
 import { buildCrackingEgg, buildEgg, unpackModel } from './mesh'
 import type { Part } from './mesh'
 import { renderParts } from './render'
 import type { Size } from './render'
+import { placeWithSmoke } from './smoke'
 
 export type Tap = 'pet' | 'none'
 
@@ -16,6 +19,8 @@ export type PetProps = {
   isEgg: boolean
   model?: PackedModel
   element: Element | null
+  kind: Kind
+  car: CarLook | null
   rarity: Rarity | null
   cue: Cue | null
   isWorking: boolean
@@ -47,23 +52,26 @@ const unpackOnce = (key: string, build: () => PackedModel) => {
   return parts
 }
 
-const eggOf = (element: Element | null) => unpackOnce(`${element} egg`, () => buildEgg(element))
-const crackingEggOf = (element: Element | null) => unpackOnce(`${element} cracking egg`, () => buildCrackingEgg(element))
+type Wrapping = Pick<PetProps, 'kind' | 'element'>
 
-const bodyPartsOf = ({ buddyId, model, isEgg, element }: PetProps) => {
-  if (isEgg) return eggOf(element)
+const closedOf = ({ kind, element }: Wrapping) => (kind === 'car' ? unpackOnce('gift', buildGift) : unpackOnce(`${element} egg`, () => buildEgg(element)))
+const openingOf = ({ kind, element }: Wrapping) => (kind === 'car' ? unpackOnce('opening gift', buildOpeningGift) : unpackOnce(`${element} cracking egg`, () => buildCrackingEgg(element)))
+
+const bodyPartsOf = ({ buddyId, model, isEgg, element, kind, car }: PetProps) => {
+  if (isEgg) return closedOf({ kind, element })
+  if (car) return unpackOnce(`${car.paint} ${car.species}`, () => buildCar({ id: buddyId, ...car }))
 
   return model ? unpackOnce(buddyId, () => model) : unpacked.get(buddyId)
 }
 
-const sceneOf = ({ life, situation }: Body, { isEgg, element, rarity }: PetProps, parts: readonly Part[]) => {
-  if (!isEgg && life.act === 'crack') return hatchScene(life, situation, element, rarity, crackingEggOf(element), parts)
+const sceneOf = ({ life, situation }: Body, { isEgg, element, kind, rarity }: PetProps, parts: readonly Part[]) => {
+  if (!isEgg && life.act === 'crack') return hatchScene(life, situation, element, rarity, openingOf({ kind, element }), parts)
 
-  return { parts, place: placeParts(life, situation)(parts), glyphs: glyphsOf(life, element) }
+  return { ...placeWithSmoke(parts, life, situation), glyphs: glyphsOf(life, element) }
 }
 
-const situationOf = ({ isWorking, isTyping, isTalking, stats }: PetProps, pointer: Situation['pointer']): Situation => ({
-  isWorking, isTyping, isTalking, stats, pointer,
+const situationOf = ({ isWorking, isTyping, isTalking, stats, isEgg, kind }: PetProps, pointer: Situation['pointer']): Situation => ({
+  isWorking, isTyping, isTalking, stats, pointer, kind: isEgg ? 'creature' : kind,
 })
 
 const FRIEND_AT = { left: { x: -0.05, y: 0.35 }, right: { x: 1.05, y: 0.35 } } as const

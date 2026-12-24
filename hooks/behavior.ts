@@ -1,4 +1,4 @@
-import type { Act, Element, Stats } from '../types'
+import type { Act, Element, Kind, Stats } from '../types'
 import { sparkOf } from './elements'
 import { around, chain, IDENTITY, move, pitchBy, pointAlong, rollBy, stretch, unitOf, yawBy } from './matrix'
 import type { Matrix, Vector } from './matrix'
@@ -20,7 +20,7 @@ export type Life = {
   lastStir: number
   isAsleep: boolean
 }
-export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number; isOnPlayground?: boolean }
+export type Situation = { isWorking: boolean; isTyping: boolean; isTalking: boolean; pointer: { x: number; y: number } | null; stats: Stats; stride?: number; isOnPlayground?: boolean; kind?: Kind }
 
 export const FRAME_MS = 100
 const MOST_LATE_TICKS = 4
@@ -38,6 +38,11 @@ const EYE_SIZE = 1.22
 const SHUT = 0.2
 const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
+const CAR_TURN = -0.4
+const CAR_GAZE = 0.12
+const WHEEL_SPEED = 0.45
+const HEADPHONES_DROP = 0.2
+const BROW_RISE = 0.045
 const STRIDE_SPEED = 0.9
 const WAVE_LENGTH = 0.6
 const BEHIND_HEAD = 0.14
@@ -258,7 +263,32 @@ const actPose = (pose: Pose, act: Act, tick: number): Pose => {
 const poseOf = (life: Life, situation: Situation) => {
   const rest = restingPose(life, situation)
 
-  return life.act ? actPose(rest, life.act, life.actTick) : rest
+  const pose = life.act ? actPose(rest, life.act, life.actTick) : rest
+
+  if (situation.kind === 'car') return carPose(pose, life, situation)
+
+  return situation.kind === 'muse' ? musePose(pose, life, situation) : pose
+}
+
+const musePose = (pose: Pose, life: Life, { isWorking }: Situation): Pose => {
+  if (life.act === 'joy') return { ...pose, armLeft: 0, armRight: Math.sin((life.actTick / ACT_TICKS.joy) * Math.PI) * 2.4 }
+
+  return isWorking && !life.act ? { ...pose, headNod: pose.headNod + Math.abs(swing(life.tick, 0.5)) * 0.14 } : pose
+}
+
+const surpriseOf = ({ act, actTick }: Life) => (act === 'startle' ? Math.sin((actTick / ACT_TICKS.startle) * Math.PI) : 0)
+
+export const isDriving = ({ act }: Life, { isWorking, stride = 0 }: Situation) => isWorking || stride > 0 || act === 'joy' || act === 'dance'
+
+const carPose = (pose: Pose, life: Life, situation: Situation): Pose => {
+  const progress = life.act ? life.actTick / ACT_TICKS[life.act] : 0
+  const parked = { ...pose, turn: pose.turn + CAR_TURN, hop: pose.hop + (isDriving(life, situation) ? Math.abs(swing(life.tick, 2.5)) * 0.012 : 0) }
+
+  if (life.act === 'wave') return { ...parked, eyeOpen: life.actTick % 8 < 4 ? SHUT : 1.1 }
+  if (life.act === 'joy') return { ...parked, turn: parked.turn + (1 - Math.cos(progress * Math.PI)) * Math.PI }
+  if (life.act === 'listen') return { ...parked, lean: Math.sin(progress * Math.PI) * 0.14 }
+
+  return parked
 }
 
 const raiseArm = (angle: number) => {
@@ -295,18 +325,24 @@ export const placeParts = (life: Life, situation: Situation) => {
   const pose = poseOf(life, situation)
   const wide = pose.size * (1 + pose.squash / 2)
   const root = chain(move(0, 0, pose.hop), yawBy(pose.turn), rollBy(pose.lean), stretch(wide, wide, pose.size * (1 - pose.squash)))
+  const windshieldOpen = pose.eyeOpen < 0.5 ? 0 : Math.min(1, pose.eyeOpen)
   const pivots = new Map<string, Matrix>()
 
   const turnFor = (joint: string): Matrix => {
     const side = joint.endsWith('_left') ? -1 : 1
 
+    if (joint.startsWith('wheel')) return isDriving(life, situation) ? pitchBy(life.tick * WHEEL_SPEED) : IDENTITY
     if (joint === 'head') return chain(yawBy(pose.headTurn), pitchBy(pose.headNod), rollBy(pose.headTilt))
+    if (joint === 'headphones') return move(0, 0, -HEADPHONES_DROP * surpriseOf(life))
+    if (joint === 'brow_right') return move(0, 0, BROW_RISE * surpriseOf(life))
     if (joint === 'tail') return yawBy(pose.tailWag)
     if (joint.startsWith('ear')) return rollBy(side * pose.earLift)
     if (joint.startsWith('wing')) return rollBy(side * pose.wingLift)
     if (joint.startsWith('leg')) return pitchBy(side * pose.step)
     if (joint === 'arm_left') return raiseArm(-pose.armLeft)
     if (joint === 'arm_right') return raiseArm(pose.armRight)
+    if (joint === 'eye') return stretch(1, 1, windshieldOpen)
+    if (joint === 'pupil') return chain(move(pose.headTurn * CAR_GAZE, 0, 0), stretch(1, 1, windshieldOpen))
     if (joint.startsWith('eye')) return stretch(EYE_SIZE, 1.15, EYE_SIZE * pose.eyeOpen)
 
     return IDENTITY
@@ -319,13 +355,13 @@ export const placeParts = (life: Life, situation: Situation) => {
 
       return around(pivotOf(joint), arm ? waveBesideHead(arm, pose.armRight, pose.waveShare) : turnFor(joint))
     }
-    const head = chain(root, local('head'))
+    const head = situation.kind === 'car' ? root : chain(root, local('head'))
 
     return ({ joint }: Part): Matrix => {
       const known = pivots.get(joint)
       if (known) return known
 
-      const isOnHead = joint.startsWith('eye') || joint.startsWith('ear')
+      const isOnHead = /^(eye|ear|brow|headphones)/.test(joint)
       const matrix = joint === 'head' ? head : chain(isOnHead ? head : root, local(joint))
       pivots.set(joint, matrix)
 

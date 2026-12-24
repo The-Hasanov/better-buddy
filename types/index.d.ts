@@ -1,5 +1,7 @@
 export type Stats = { energy: number; curiosity: number; kindness: number; cheek: number; courage: number }
 export type Element = 'water' | 'fire' | 'grass' | 'light' | 'chaos' | 'electric' | 'ice' | 'rock'
+export type Kind = 'creature' | 'car' | 'muse' | 'imp'
+export type CarPaint = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'white' | 'black'
 export type Size = 'tiny' | 'small' | 'medium' | 'large'
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'legendary'
 
@@ -10,6 +12,8 @@ export type Identity = {
   look: string
   rarity: Rarity
   element?: Element
+  kind?: Kind
+  paint?: CarPaint
   traits: [string, string]
   quirk: string
   loves: string
@@ -18,6 +22,8 @@ export type Identity = {
   bornAt: number
   size?: Size
 }
+
+export type CarLook = Pick<Identity, 'species' | 'paint'>
 
 export type PackedPart = { name: string; color: string; pivot: number[]; vertices: string; triangles: string }
 export type PackedModel = { version: 1; id: string; unit: number; parts: PackedPart[] }
@@ -37,6 +43,7 @@ declare module 'claude-code' {
       isTyping: boolean
       egg: Identity | null
       isEggReady: boolean
+      isGiftHere: boolean
       stage: Stage | null
       buddies: Identity[]
       visit: Visit | null
