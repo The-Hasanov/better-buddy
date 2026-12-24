@@ -1145,6 +1145,7 @@ test('the playground offers a car egg and a WTF egg, and the WTF egg goes to the
     await settle(clock)
   }
   expect(await wordsOnPlayground(pane)).toContain('+ Car egg')
+  expect(await pane.find({ type: 'Text', text: /It hatches at once/ })).toBeDefined()
 
   for (const key of ['left', 'left', 'left']) {
     await pane.key({ key, in: 'pad' })

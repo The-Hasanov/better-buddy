@@ -884,7 +884,7 @@ const describeEgg = (egg: Identity | null, isReady: boolean, kind: Kind) => {
 
   return {
     title: KINDS[kind].title,
-    lines: ['Who is in it?', '', 'A new creature with its own element,', 'body and character.', '', 'It grows in the background and uses', 'your plan limits. Your other buddies', 'stay with you.'],
+    lines: KINDS[kind].pitch,
     hint: 'Enter: get this egg',
   }
 }

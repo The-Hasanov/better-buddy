@@ -1,7 +1,7 @@
 import type { Kind } from '../types'
 import type { Occasion } from './voice'
 
-type KindNature = { egg: string; title: string; pitch: readonly string[]; nature: string | null; lines: Partial<Record<Occasion, readonly string[]>> | null }
+type KindNature = { egg: string; title: string; pitch: readonly string[]; nature: string | null; lines: Record<Occasion, readonly string[]> | null }
 
 export const KINDS: Record<Kind, KindNature> = {
   creature: {
@@ -29,6 +29,9 @@ export const KINDS: Record<Kind, KindNature> = {
       night: ['Headlights on. I drive you home.', 'Night drive? Go slowly.'],
       rest: ['Pit stop! Stretch your legs.', 'You run on empty. Refuel.'],
       mention: ['Beep? You called?', 'Engine is running!'],
+      catch: ['Caught it on the hood!', 'Drift, brake, catch. Easy.'],
+      eat: ['Biofuel! Thank you.', 'Tank is full. Vroom!'],
+      goodbye: ['One last lap. Goodbye!', 'I drive into the sunset. Beep!'],
     },
   },
   muse: {
@@ -50,6 +53,9 @@ export const KINDS: Record<Kind, KindNature> = {
       night: ['Commit it. Sleep. Win tomorrow.', 'Tired code is bad code.'],
       rest: ['Walk. The answer comes to you.', 'Break. Even I take the phones off.'],
       mention: ['I am listening.', 'Go on. You have my attention.'],
+      catch: ['Nice throw. Your aim gets better.', 'Caught it. On the beat.'],
+      eat: ['Good taste. I approve.', 'Fuel for the next track.'],
+      goodbye: ['Keep your standards high. Bye.', 'Last track. Make it count.'],
     },
   },
   imp: {
@@ -71,6 +77,9 @@ export const KINDS: Record<Kind, KindNature> = {
       night: ['One more feature. Just one...', 'Sleep is for people with tests.'],
       rest: ['Close the laptop. Blame CI.', 'A break? Finally, a good sin.'],
       mention: ['You called? Is it a bad idea?', 'Yes, yes! Say yes!'],
+      catch: ['Mine! Now throw your laptop.', 'Hehe. Skip work. Throw again.'],
+      eat: ['Forbidden fruit! My favorite.', 'An apple. A classic. Hehe.'],
+      goodbye: ['Push on Friday. For me. Bye!', 'I go. The bad ideas stay. Hehe.'],
     },
   },
   wtf: {
@@ -92,6 +101,9 @@ export const KINDS: Record<Kind, KindNature> = {
       night: ['Go the fuck to sleep.', 'It is late as hell. Save it.'],
       rest: ['Get your ass off that chair.', 'Drink some damn water.'],
       mention: ['What the hell do you want?', 'Yeah, yeah. I heard you, dammit.'],
+      catch: ['Hell yes! Caught that shit!', 'Damn, what a throw. Again!'],
+      eat: ['Holy shit, that is a good apple.', 'Damn, crunchy. More.'],
+      goodbye: ['Well, shit. Goodbye.', 'Damn. I will miss you. Bye.'],
     },
   },
 }

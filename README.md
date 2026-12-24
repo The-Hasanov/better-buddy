@@ -11,7 +11,7 @@ Each buddy comes out of an egg. Run `/better-buddy` to open the playground, wher
 ## Install the Claude Code plugin
 
 ```
-/plugin install better-buddy --marketplace magikeras/better-buddy
+/plugin install better-buddy --marketplace The-Hasanov/better-buddy
 ```
 
 Then run `/better-buddy` to get your first egg. It takes some minutes, and later eggs take less than one minute. Click the egg when it is ready.
@@ -87,4 +87,4 @@ To send nothing, turn off **Own voice** in the plugin settings. Your buddy then 
 
 ## License
 
-MIT. A fork of [Better Buddy](https://github.com/The-Hasanov/better-buddy) by Hikmat.
+MIT
