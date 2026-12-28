@@ -7,6 +7,7 @@ export type Part = {
   joint: string
   color: Vector
   isGlowing: boolean
+  isSoft?: boolean
   pivot: Vector
   positions: Float32Array
   normals: Float32Array
@@ -58,6 +59,40 @@ export const unpackModel = ({ unit, parts }: PackedModel): Part[] =>
       triangles: indices,
     }
   })
+
+const LOBE_REACH = 0.52
+const LOBE_RADIUS = 0.56
+const CLOUD_CORE = 0.74
+const GOLDEN_TURN = 2.39996
+
+const lobesOf = (seed: number, count: number): Vector[] =>
+  Array.from({ length: count }, (_, lobe) => {
+    const height = 1 - ((lobe + 0.5) / count) * 2
+    const turn = lobe * GOLDEN_TURN + seed
+    const width = Math.sqrt(1 - height ** 2)
+
+    return [Math.cos(turn) * width * LOBE_REACH, Math.sin(turn) * width * LOBE_REACH, height * LOBE_REACH]
+  })
+
+const reachOfLobe = (direction: readonly number[], lobe: Vector) => {
+  const along = direction[0]! * lobe[0] + direction[1]! * lobe[1] + direction[2]! * lobe[2]
+  const inside = along ** 2 - LOBE_REACH ** 2 + LOBE_RADIUS ** 2
+
+  return inside > 0 ? along + Math.sqrt(inside) : 0
+}
+
+export const buildCloud = (color: string, seed: number, lobeCount = 9): Part => {
+  const [ball] = unpackModel({ version: 1, id: 'cloud', unit: 1000, parts: [blob('smoke', color, [0, 0, 0], [1, 1, 1])] })
+  const lobes = lobesOf(seed, lobeCount)
+  const positions = ball!.positions.slice()
+  for (let at = 0; at < positions.length; at += 3) {
+    const direction = [positions[at]!, positions[at + 1]!, positions[at + 2]!]
+    const reach = Math.max(CLOUD_CORE, ...lobes.map(lobe => reachOfLobe(direction, lobe)))
+    for (const axis of [0, 1, 2]) positions[at + axis] = direction[axis]! * reach
+  }
+
+  return { ...ball!, positions, normals: smoothNormals(positions, ball!.triangles), isSoft: true }
+}
 
 export const isPackedModel = (value: unknown): value is PackedModel => {
   const model = value as PackedModel | null

@@ -2,50 +2,59 @@ import { ACT_TICKS, isDriving, placeParts } from './behavior'
 import type { Life, Situation } from './behavior'
 import { chain, move, stretch } from './matrix'
 import type { Matrix, Vector } from './matrix'
-import { blob, unpackModel } from './mesh'
+import { buildCloud } from './mesh'
 import type { Part } from './mesh'
 
 type Puff = { center: Vector; size: number }
 type Scene = { parts: readonly Part[]; place: (part: Part) => Matrix }
 
-const MOST_PUFFS = 8
-const EXHAUST_PUFFS = 4
-const EXHAUST_TICKS = 20
-const HOOD_PUFFS = 6
-const HOOD_DELAY_TICKS = 1.4
-const HOOD_TICKS = 7
+const MOST_PUFFS = 10
+const EXHAUST_PUFFS = 6
+const EXHAUST_TICKS = 24
+const BURNOUT_DELAY = 0.05
+const BURNOUT_LIFE = 0.72
+const HOOD_PUFFS = 8
+const HOOD_DELAY_TICKS = 0.9
+const HOOD_TICKS = 7.5
+const GROWN_AT = 0.45
 const BURNOUT_ACTS: readonly Life['act'][] = ['joy', 'hatch']
 
-const cloudOf = (color: string) =>
-  unpackModel({ version: 1, id: 'smoke', unit: 1000, parts: Array.from({ length: MOST_PUFFS }, () => blob('smoke', color, [0, 0, 0], [1, 1, 0.9])) })
+const cloudOf = (colors: readonly string[]) => Array.from({ length: MOST_PUFFS }, (_, puff) => buildCloud(colors[puff % colors.length]!, puff * 1.7))
 
-const CLOUDS = { exhaust: cloudOf('#c9ced8'), burnout: cloudOf('#f1f3f7'), hood: cloudOf('#5a5c68') }
+const CLOUDS = { exhaust: cloudOf(['#dfe4ec', '#d0d6e1']), burnout: cloudOf(['#ffffff', '#eceff6']), hood: cloudOf(['#6d6f7d', '#575967', '#7e808d']) }
 
-const swellAt = (progress: number) => Math.sin(Math.min(1, Math.max(0, progress)) ** 0.7 * Math.PI)
+const easeOut = (share: number) => 1 - (1 - share) ** 2
+const swellAt = (progress: number) => {
+  if (progress <= 0 || progress >= 1) return 0
+
+  return progress < GROWN_AT ? 0.25 + 0.75 * easeOut(progress / GROWN_AT) : Math.cos((((progress - GROWN_AT) / (1 - GROWN_AT)) * Math.PI) / 2)
+}
 
 const exhaustAt = (tick: number): Puff[] =>
   Array.from({ length: EXHAUST_PUFFS }, (_, puff) => {
     const progress = ((tick + (puff * EXHAUST_TICKS) / EXHAUST_PUFFS) % EXHAUST_TICKS) / EXHAUST_TICKS
-    const drift = Math.sin(puff * 2.4) * 0.05 * progress
+    const sway = Math.sin(puff * 2.4 + progress * 4) * 0.06 * progress
 
-    return { center: [0.16 + drift, 0.6 + progress * 0.08, 0.16 + progress * 0.72], size: 0.13 * swellAt(progress) }
+    return { center: [0.12 + sway - progress * 0.06, 0.6 + easeOut(progress) * 0.04, 0.15 + progress ** 1.3 * 0.76], size: 0.11 * swellAt(progress) }
   })
 
-const burnoutAt = (progress: number): Puff[] =>
+const burnoutAt = (share: number): Puff[] =>
   Array.from({ length: MOST_PUFFS }, (_, puff) => {
     const side = puff % 2 === 0 ? 1 : -1
     const row = Math.floor(puff / 2)
-    const spread = progress * 0.24
+    const progress = (share - row * BURNOUT_DELAY) / BURNOUT_LIFE
+    const spread = easeOut(Math.min(1, Math.max(0, progress)))
 
-    return { center: [side * (0.42 + spread * (row % 2 === 0 ? 1 : 0.5)), 0.3 + row * 0.1 + spread * 0.5, 0.1 + progress * (0.12 + row * 0.12)], size: (0.17 + row * 0.02) * swellAt(progress) }
+    return { center: [side * (0.38 + spread * (0.1 + (row % 3) * 0.05)), 0.26 + row * 0.06 + spread * 0.1, 0.07 + spread * (0.04 + row * 0.07)], size: (0.1 + (row % 2) * 0.03) * swellAt(progress) }
   })
 
 const hoodSmokeAt = (tick: number): Puff[] =>
   Array.from({ length: HOOD_PUFFS }, (_, puff) => {
     const progress = (tick - puff * HOOD_DELAY_TICKS) / HOOD_TICKS
     const side = puff % 2 === 0 ? 1 : -1
+    const sway = Math.sin(puff * 1.9 + progress * 3) * 0.03
 
-    return { center: [side * (0.42 + progress * 0.06), -0.2, 0.46 + progress * 0.5], size: 0.12 * swellAt(progress) }
+    return { center: [side * (0.4 + Math.max(0, progress) * 0.08) + sway, -0.24, 0.44 + progress * 0.56], size: (0.085 + (puff % 3) * 0.012) * swellAt(progress) }
   })
 
 const smokeOf = (life: Life, situation: Situation): { cloud: readonly Part[]; puffs: readonly Puff[] } | null => {

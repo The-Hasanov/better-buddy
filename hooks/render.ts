@@ -22,6 +22,7 @@ const COLOR_STEP = 12
 const FULL_LIGHT = 1.06
 const SHADOW_TINT: Vector = [0.54, 0.5, 0.7]
 const SHINE = 30
+const SOFT_SHADE = 0.45
 const SMOOTH_LIGHT = 255
 const QUADRANTS = [' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█']
 const LOWER_BLOCKS = [['▁', 1], ['▂', 2], ['▃', 3], ['▅', 5], ['▆', 6], ['▇', 7]] as const
@@ -174,11 +175,12 @@ const drawPart = ({ width, height, depths, lights, owners }: Canvas, { triangles
   }
 }
 
-const toneOf = ({ color, isGlowing }: Part, light: number, lightSteps: number) => {
+const toneOf = ({ color, isGlowing, isSoft }: Part, light: number, lightSteps: number) => {
   if (isGlowing) return packColor(color[0], color[1], color[2])
 
-  const lit = light > 0 ? Math.min(1, (Math.floor(light * lightSteps) + 0.5) / lightSteps) : 0
-  const shine = lit ** 18 * SHINE
+  const direct = light > 0 ? Math.min(1, (Math.floor(light * lightSteps) + 0.5) / lightSteps) : 0
+  const lit = isSoft ? 1 - (1 - direct) * SOFT_SHADE : direct
+  const shine = isSoft ? 0 : lit ** 18 * SHINE
   const paint = (channel: 0 | 1 | 2) => color[channel] * (SHADOW_TINT[channel] + (FULL_LIGHT - SHADOW_TINT[channel]) * lit) + shine
 
   return packColor(paint(0), paint(1), paint(2))

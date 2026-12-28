@@ -259,12 +259,12 @@ const faceOf = ({ base, top, front, roofFront, baseHalf, roofHalf }: Cabin, { sh
   const lidLine = onScreen(0, 0.1, 0.02)
 
   return [
-    patch('body_lid', shade, { center: onScreen(0, 0.47, 0.012), right: [halfWidth * 0.98, 0, 0], up: upBy(0.44), bulge: 0.02, roundness: 0.5 }),
-    pivotAt(patch('eye', WHITE, { center: onScreen(0, 0.43, 0.026), right: [halfWidth * 0.9, 0, 0], up: upBy(0.37), bulge: 0.025, roundness: 0.55 }), lidLine),
+    patch('body_lid', shade, { center: onScreen(0, 0.47, 0.012), right: [halfWidth * 0.98, 0, 0], up: upBy(0.44), roundness: 0.5 }),
+    pivotAt(patch('eye', WHITE, { center: onScreen(0, 0.43, 0.026), right: [halfWidth * 0.9, 0, 0], up: upBy(0.37), roundness: 0.55 }), lidLine),
     ...onBothSides(sign => [
-      patch('pupil_iris', iris, { center: onScreen(apart * sign, 0.4, 0.054), right: [irisSize, 0, 0], up: roundUp }),
-      patch('pupil_ink', INK, { center: onScreen(apart * sign, 0.4, 0.06), right: [irisSize * 0.6, 0, 0], up: scaled(roundUp, 0.6) }),
-      patch('pupil_shine', WHITE, { center: onScreen(apart * sign - irisSize * 0.35, 0.4 + (irisSize * 0.42) / length, 0.066), right: [irisSize * 0.26, 0, 0], up: scaled(roundUp, 0.26) }),
+      patch('pupil_iris', iris, { center: onScreen(apart * sign, 0.4, 0.03), right: [irisSize, 0, 0], up: roundUp }),
+      patch('pupil_ink', INK, { center: onScreen(apart * sign, 0.4, 0.034), right: [irisSize * 0.6, 0, 0], up: scaled(roundUp, 0.6) }),
+      patch('pupil_shine', WHITE, { center: onScreen(apart * sign - irisSize * 0.35, 0.4 + (irisSize * 0.42) / length, 0.038), right: [irisSize * 0.26, 0, 0], up: scaled(roundUp, 0.26) }),
     ]).map(part => pivotAt(part, lidLine)),
   ]
 }

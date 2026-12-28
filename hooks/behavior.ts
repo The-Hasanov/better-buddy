@@ -40,6 +40,7 @@ const HALF_BODY_TURN = 0.26
 const RESTING_TURN = -0.3
 const CAR_TURN = -0.4
 const CAR_GAZE = 0.12
+const WIDEST_CAR_GAZE = 0.028
 const WHEEL_SPEED = 0.45
 const HEADPHONES_DROP = 0.2
 const BROW_RISE = 0.045
@@ -325,7 +326,7 @@ export const placeParts = (life: Life, situation: Situation) => {
   const pose = poseOf(life, situation)
   const wide = pose.size * (1 + pose.squash / 2)
   const root = chain(move(0, 0, pose.hop), yawBy(pose.turn), rollBy(pose.lean), stretch(wide, wide, pose.size * (1 - pose.squash)))
-  const windshieldOpen = pose.eyeOpen < 0.5 ? 0 : Math.min(1, pose.eyeOpen)
+  const windshieldLid = pose.eyeOpen < 0.5 ? stretch(0, 0, 0) : stretch(1, 1, Math.min(1, pose.eyeOpen))
   const pivots = new Map<string, Matrix>()
 
   const turnFor = (joint: string): Matrix => {
@@ -341,8 +342,8 @@ export const placeParts = (life: Life, situation: Situation) => {
     if (joint.startsWith('leg')) return pitchBy(side * pose.step)
     if (joint === 'arm_left') return raiseArm(-pose.armLeft)
     if (joint === 'arm_right') return raiseArm(pose.armRight)
-    if (joint === 'eye') return stretch(1, 1, windshieldOpen)
-    if (joint === 'pupil') return chain(move(pose.headTurn * CAR_GAZE, 0, 0), stretch(1, 1, windshieldOpen))
+    if (joint === 'eye') return windshieldLid
+    if (joint === 'pupil') return chain(move(Math.max(-WIDEST_CAR_GAZE, Math.min(WIDEST_CAR_GAZE, pose.headTurn * CAR_GAZE)), 0, 0), windshieldLid)
     if (joint.startsWith('eye')) return stretch(EYE_SIZE, 1.15, EYE_SIZE * pose.eyeOpen)
 
     return IDENTITY

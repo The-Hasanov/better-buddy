@@ -1576,6 +1576,26 @@ test('each car style has a body, eyes, pupils and four wheels that turn only whi
   }
 })
 
+test('the eyes of a car stay on the windshield, also when it looks far to the side', () => {
+  for (const [species] of CARS) {
+    const parts = unpackModel(buildCar({ id: 'car', species, paint: 'blue' }))
+    for (const x of [0, 1]) {
+      const place = placeParts(newborn(), { ...CALM, kind: 'car', pointer: { x, y: 0.4 } })(parts)
+      const pointsOf = (joint: string) => parts.filter(part => part.joint === joint).flatMap(part => {
+        const [a, b, c, d, , , , , i, j, k, l] = place(part)
+        const at = (index: number) => [0, 1, 2].map(axis => part.positions[index * 3 + axis]!) as [number, number, number]
+
+        return Array.from({ length: part.positions.length / 3 }, (_, index) => at(index)).map(([px, py, pz]) => ({ x: a! * px + b! * py + c! * pz + d!, z: i! * px + j! * py + k! * pz + l! }))
+      })
+      const widthOf = (points: { x: number }[]) => [Math.min(...points.map(point => point.x)), Math.max(...points.map(point => point.x))] as const
+      const [whiteLeft, whiteRight] = widthOf(pointsOf('eye'))
+      const [irisLeft, irisRight] = widthOf(pointsOf('pupil'))
+
+      expect(irisLeft > whiteLeft && irisRight < whiteRight).toBe(true)
+    }
+  }
+})
+
 test('only a car smokes: from the exhaust, from the tires and from the hood', () => {
   const parts = unpackModel(buildCar({ id: 'car', species: 'sedan', paint: 'blue' }))
   const puffsOf = (life: ReturnType<typeof newborn>, situation: Partial<Situation> = {}) => {
@@ -1589,7 +1609,7 @@ test('only a car smokes: from the exhaust, from the tires and from the hood', ()
   expect(puffsOf(newborn())).toEqual([])
   expect(exhaust.length > 2).toBe(true)
   expect(puffsOf({ ...newborn(), tick: 7 }, { stride: 1 }).length).toBe(exhaust.length)
-  expect(puffsOf(acting('joy')).length).toBe(8)
+  expect(puffsOf(acting('joy')).length).toBe(10)
   expect(puffsOf(acting('startle')).every(({ height }) => height > 0.4)).toBe(true)
   expect(new Set([exhaust, puffsOf(acting('joy')), puffsOf(acting('startle'))].map(([puff]) => puff!.color)).size).toBe(3)
   expect(puffsOf(acting('joy'), { kind: 'creature' })).toEqual([])
