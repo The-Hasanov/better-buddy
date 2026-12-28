@@ -18,14 +18,25 @@ Then run `/better-buddy` to get your first egg. It grows for about one minute. C
 
 ## Your buddy
 
-- **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality. The rarity sets the colors: natural (common), natural with element details (uncommon), element (rare), or element with gold (legendary). The eye color, the ears, the smile, the freckles and the teeth also change.
+- **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality. The eye color, the ears, the smile, the freckles and the teeth also change.
 - **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
 - **It talks.** Write its name in a prompt, and it answers.
 - **It has friends.** Your buddies visit each other and play together.
 
 Click your buddy to pet it. Click it four times quickly to tickle it.
 
-![The creatures of Better Buddy, in their natural colors](docs/creatures.png)
+![The animals of Better Buddy, in their natural colors](docs/creatures.png)
+
+### The rarity sets the colors
+
+| Rarity | Chance | Colors of an animal |
+|---|---|---|
+| Common | 55% | Natural colors |
+| Uncommon | 30% | A natural body, with details in the colors of its element |
+| Rare | 12% | All colors of its element |
+| Legendary | 3% | The colors of its element, with gold details |
+
+![A lion cub and a panda, from common on the left to legendary on the right](docs/rarities.png)
 
 ### Hide it or change its size
 
@@ -54,7 +65,7 @@ Run `/better-buddy` again to see all your buddies.
 | `v` | Send the buddy to the void. This deletes it permanently |
 | `Esc` | Go back to work |
 
-The `.stl` file has small holes. Repair it in your slicer before you print.
+You can print the `.stl` file of an animal. Cars, and animals from before version 1.0.1, can have small holes: repair them in your slicer first.
 
 ## The gift box
 
@@ -66,6 +77,8 @@ The car has eyes in its windshield and a smile on its bumper. While Claude works
 |---|---|
 | `c` | The next color: red, orange, yellow, green, blue, purple, white or black |
 | `t` | The next style: SUV, sedan, muscle car, sports car, Formula 1 car, retro car, cyber car or forklift |
+
+![The eight car styles: SUV, sedan, muscle car, sports car, Formula 1 car, retro car, cyber car and forklift](docs/cars.png)
 
 ## The Muse and the Imp
 
