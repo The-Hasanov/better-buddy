@@ -53,6 +53,7 @@ declare module 'claude-code' {
       hasNeighbor: boolean
       isHidden: boolean
       isSlow: boolean
+      canDrawPictures: boolean | null
     }
   }
 }

@@ -1,5 +1,5 @@
 import type { Element, Kind, Rarity, Size as BuddySize } from '../types'
-import { ASH_TICKS, burnAway, scatterAshes } from './ashes'
+import { ASH_TICKS, burnAway, FLAKE, scatterAshes } from './ashes'
 import { glyphsOf, placeParts } from './behavior'
 import type { Life, Situation } from './behavior'
 import { APPLE, BALL, BALL_RADIUS, NEST, SLIDE, SWING, TREE, turnSwing } from './equipment'
@@ -12,7 +12,7 @@ import { limitColors } from './palette'
 import { GOODBYE_TICKS, placeOf, swingAngle } from './play'
 import type { Player, Spot, World } from './play'
 import { shineOf, sparksAround } from './rarity'
-import { EMPTY, packColor, sampleParts, toCell } from './render'
+import { EMPTY, packColor, SAMPLES, sampleParts, toCell } from './render'
 import type { Cell, Glyph, Size } from './render'
 import { placeWithSmoke } from './smoke'
 
@@ -84,11 +84,11 @@ const unitAt = (ground: Ground, spot: Spot) => ground.rowsPerUnit * project(grou
 const isInside = (x: number, y: number, radiusX: number, radiusY: number) => (x / radiusX) ** 2 + (y / radiusY) ** 2 <= 1
 
 const paintEllipse = (samples: Int32Array, { columns, rows }: Size, column: number, row: number, radiusX: number, radiusY: number, paint: (under: number, x: number, y: number) => number) => {
-  for (let y = Math.max(0, Math.floor((row - radiusY) * 2)); y < Math.min(rows * 2, (row + radiusY) * 2); y += 1) {
-    for (let x = Math.max(0, Math.floor((column - radiusX) * 2)); x < Math.min(columns * 2, (column + radiusX) * 2); x += 1) {
-      const awayX = (x + 0.5) / 2 - column
-      const awayY = (y + 0.5) / 2 - row
-      const at = y * columns * 2 + x
+  for (let y = Math.max(0, Math.floor((row - radiusY) * SAMPLES.y)); y < Math.min(rows * SAMPLES.y, (row + radiusY) * SAMPLES.y); y += 1) {
+    for (let x = Math.max(0, Math.floor((column - radiusX) * SAMPLES.x)); x < Math.min(columns * SAMPLES.x, (column + radiusX) * SAMPLES.x); x += 1) {
+      const awayX = (x + 0.5) / SAMPLES.x - column
+      const awayY = (y + 0.5) / SAMPLES.y - row
+      const at = y * columns * SAMPLES.x + x
       if (isInside(awayX, awayY, radiusX, radiusY)) samples[at] = paint(samples[at]!, awayX / radiusX, awayY / radiusY)
     }
   }
@@ -96,14 +96,15 @@ const paintEllipse = (samples: Int32Array, { columns, rows }: Size, column: numb
 
 const paintMeadow = (ground: Ground): Int32Array => {
   const { columns, rows, horizon, rowsPerUnit } = ground
-  const samples = new Int32Array(columns * rows * 4)
+  const width = columns * SAMPLES.x
+  const samples = new Int32Array(width * rows * SAMPLES.y)
   const hill = (column: number, height: number, length: number, shift: number) => horizon - height * rowsPerUnit * (0.6 + 0.4 * Math.sin(column / (length * rowsPerUnit) + shift))
 
-  for (let y = 0; y < rows * 2; y += 1) {
-    const row = y / 2
+  for (let y = 0; y < rows * SAMPLES.y; y += 1) {
+    const row = y / SAMPLES.y
     const sky = mix(SKY_TOP, SKY_LOW, Math.min(1, row / horizon))
     const grass = mix(GRASS_FAR, GRASS_NEAR, Math.max(0, (Math.floor(row) - horizon) / (rows - horizon)))
-    for (let x = 0; x < columns * 2; x += 1) samples[y * columns * 2 + x] = row < horizon ? sky : grass
+    for (let x = 0; x < width; x += 1) samples[y * width + x] = row < horizon ? sky : grass
   }
 
   const unit = rowsPerUnit
@@ -114,9 +115,9 @@ const paintMeadow = (ground: Ground): Int32Array => {
     }
   }
 
-  for (let y = 0; y < horizon * 2; y += 1) {
-    for (let x = 0; x < columns * 2; x += 1) {
-      if (y / 2 >= hill(x / 2, 0.4, 1.7, 3)) samples[y * columns * 2 + x] = NEAR_HILL
+  for (let y = 0; y < horizon * SAMPLES.y; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (y / SAMPLES.y >= hill(x / SAMPLES.x, 0.4, 1.7, 3)) samples[y * width + x] = NEAR_HILL
     }
   }
 
@@ -141,16 +142,16 @@ const drawSprite = (unit: number, parts: readonly Part[], place: (part: Part) =>
 const cornerOf = (ground: Ground, { x, y, z }: Spot & { z: number }, { columns, rows, below }: Sprite) => {
   const { column, row } = project(ground, { x, y }, z)
 
-  return { left: Math.round((column - columns / 2) * 2), top: Math.round((row - rows + below) * 2) }
+  return { left: Math.round((column - columns / 2) * SAMPLES.x), top: Math.round((row - rows + below) * SAMPLES.y) }
 }
 
 const pasteSprite = (samples: Int32Array, ground: Ground, { x, y, z, sprite }: Actor, cover?: Cover) => {
   const { left, top } = cornerOf(ground, { x, y, z }, sprite)
-  const width = ground.columns * 2
-  const spriteWidth = sprite.columns * 2
+  const width = ground.columns * SAMPLES.x
+  const spriteWidth = sprite.columns * SAMPLES.x
   const firstX = Math.max(0, -left)
   const lastX = Math.min(spriteWidth, width - left)
-  const lastY = Math.min(sprite.rows * 2, ground.rows * 2 - top)
+  const lastY = Math.min(sprite.rows * SAMPLES.y, ground.rows * SAMPLES.y - top)
 
   for (let spriteY = Math.max(0, -top); spriteY < lastY; spriteY += 1) {
     const from = spriteY * spriteWidth
@@ -160,7 +161,7 @@ const pasteSprite = (samples: Int32Array, ground: Ground, { x, y, z, sprite }: A
       if (paint === EMPTY) continue
 
       samples[to + spriteX] = paint
-      if (cover) cover[((top + spriteY) >> 1) * ground.columns + ((left + spriteX) >> 1)] = y
+      if (cover) cover[Math.floor((top + spriteY) / SAMPLES.y) * ground.columns + Math.floor((left + spriteX) / SAMPLES.x)] = y
     }
   }
 }
@@ -180,10 +181,10 @@ const GIFT = unpackModel(buildGift())
 const GIFT_TAG: Tag = { label: 'A gift!', color: '#ffd75f', kind: 'car', element: null, rarity: 'legendary', size: 'large' }
 const giftTiltAt = (tick: number) => (tick % GIFT_SHAKE_TICKS < 6 ? (tick % 4 < 2 ? 0.08 : -0.08) : 0)
 
+const cornerAt = (width: number, column: number, row: number) => row * SAMPLES.y * width + column * SAMPLES.x
+
 type Landscape = { key: string; samples: Int32Array; words: Uint32Array; sprites: Map<string, Sprite> }
 let landscape: Landscape | null = null
-
-const cellAt = (samples: Int32Array, width: number, at: number) => toCell(samples[at]!, samples[at + 1]!, samples[at + width]!, samples[at + width + 1]!, SOFT_GAP)
 
 const landscapeOf = (ground: Ground, halfWidth: number): Landscape => {
   const key = JSON.stringify([ground, halfWidth])
@@ -196,10 +197,11 @@ const landscapeOf = (ground: Ground, halfWidth: number): Landscape => {
     pasteSprite(samples, ground, { ...spot, z: 0, sprite: drawSprite(unitAt(ground, spot), parts, stillLife, box) })
   }
 
+  const width = ground.columns * SAMPLES.x
   const words = new Uint32Array(ground.columns * ground.rows * WORDS_PER_CELL)
   for (let row = 0; row < ground.rows; row += 1) {
     for (let column = 0; column < ground.columns; column += 1) {
-      setCell(words, row * ground.columns + column, cellAt(samples, ground.columns * 2, row * ground.columns * 4 + column * 2))
+      setCell(words, row * ground.columns + column, toCell(samples, width, cornerAt(width, column, row), SOFT_GAP))
     }
   }
   landscape = { key, samples, words, sprites: new Map() }
@@ -308,10 +310,14 @@ const blowAshes = (samples: Int32Array, ground: Ground, player: Player) => {
   if (!sprite || ashTick <= 0) return
 
   const { left, top } = cornerOf(ground, player, sprite)
-  const width = ground.columns * 2
+  const width = ground.columns * SAMPLES.x
   scatterAshes(sprite, ashTick, (x, y, paint) => {
-    const [column, row] = [left + x, top + y]
-    if (column >= 0 && column < width && row >= 0 && row < ground.rows * 2) samples[row * width + column] = paint
+    const firstX = Math.max(0, left + x)
+    const lastX = Math.min(width, left + x + FLAKE.x)
+    const lastY = Math.min(ground.rows * SAMPLES.y, top + y + FLAKE.y)
+    for (let row = Math.max(0, top + y); row < lastY; row += 1) {
+      for (let column = firstX; column < lastX; column += 1) samples[row * width + column] = paint
+    }
   })
 }
 
@@ -400,6 +406,15 @@ export const treePointAt = (size: Size, { halfWidth, players }: World, column: n
 export const findAt = (areas: readonly Area[], column: number, row: number) =>
   areas.filter(({ left, right, top, bottom }) => column >= left && column <= right && row >= top && row <= bottom).toSorted((a, b) => b.nearness - a.nearness)[0]?.id
 
+const isSameCell = (samples: Int32Array, others: Int32Array, width: number, corner: number) => {
+  for (let y = 0; y < SAMPLES.y; y += 1) {
+    const from = corner + y * width
+    for (let at = from; at < from + SAMPLES.x; at += 1) if (samples[at] !== others[at]) return false
+  }
+
+  return true
+}
+
 export const renderPark = (cast: Cast, size: Size): Uint32Array => {
   const { world } = cast
   const ground = groundOf(size, world.players.length)
@@ -408,7 +423,7 @@ export const renderPark = (cast: Cast, size: Size): Uint32Array => {
   const wild = scenery.samples
   const samples = wild.slice()
   const words = scenery.words.slice()
-  const width = columns * 2
+  const width = columns * SAMPLES.x
 
   dropShadow(samples, ground, world.ball, world.ball.z, 0.17)
   if (cast.giftId) dropShadow(samples, ground, placeOf(world.halfWidth, 'gift'), 0, GIFT_SHADOW)
@@ -426,10 +441,8 @@ export const renderPark = (cast: Cast, size: Size): Uint32Array => {
 
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {
-      const at = row * width * 2 + column * 2
-      const below = at + width
-      const isWild = samples[at] === wild[at] && samples[at + 1] === wild[at + 1] && samples[below] === wild[below] && samples[below + 1] === wild[below + 1]
-      if (!isWild) setCell(words, row * columns + column, cellAt(samples, width, at))
+      const corner = cornerAt(width, column, row)
+      if (!isSameCell(samples, wild, width, corner)) setCell(words, row * columns + column, toCell(samples, width, corner, SOFT_GAP))
     }
   }
   for (const [at, { text, ink, paper }] of overlayFor(cast, areasOf(cast, size), ground, cover)) {

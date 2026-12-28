@@ -1,4 +1,4 @@
-import { EMPTY, gapBetween, invertText, packColor } from './render'
+import { EMPTY, gapBetween, invertText, isMostlyInk, packColor } from './render'
 import type { Cell } from './render'
 
 const MOST_PAIRS = 680
@@ -96,7 +96,7 @@ export const limitColors = ({ text, ink, paper }: Cell): Cell => {
   const known = knownPairs.get(key)
   const pair = known === undefined ? matchPair(roundedInk, roundedPaper, invertedText !== undefined) : known
   knownPairs.set(key, pair)
-  if (!pair) return paintSolid(invertedText ? ink : paper)
+  if (!pair) return paintSolid(isMostlyInk(text) ? ink : paper)
 
   return { text: pair.isInverted ? invertedText! : text, ink: pair.ink, paper: pair.paper }
 }

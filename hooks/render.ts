@@ -6,27 +6,77 @@ export type Run = { text: string; color?: string; backgroundColor?: string }
 export type Glyph = { text: string; color: string; x: number; y: number; isBehind?: boolean }
 export type View = Size & { rowsPerUnit: number; floorRows: number }
 export type Cell = { text: string; ink: number; paper: number }
-type Fineness = { x: number; y: number }
-type Lens = { width: number; height: number; scale: number; floor: number }
+type BlockMatch = { text: string; mask: number; isInverted: boolean }
+export type Lens = { width: number; height: number; scale: number; floor: number }
 
 export const EMPTY = -1
-const LARGE_ROWS = 16
-const SMOOTH: Fineness = { x: 2, y: 4 }
-const QUICK: Fineness = { x: 1, y: 2 }
-const VIEW_HEIGHT = 1.24
-const VIEW_FLOOR = 0.07
+export const SAMPLES = { x: 4, y: 8 }
+const SAMPLES_PER_CELL = SAMPLES.x * SAMPLES.y
+export const VIEW_HEIGHT = 1.24
+export const VIEW_FLOOR = 0.07
 const CAMERA_DISTANCE = 5
 const CAMERA_PITCH = 0.17
 const LIGHT: Vector = [-0.44, 0.68, -0.59]
 const COLOR_STEP = 12
-const EDGE_GAP = 150
+const SMOOTH_LIGHT = 255
 const QUADRANTS = [' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█']
-const FULL = 15
+const LOWER_BLOCKS = [['▁', 1], ['▂', 2], ['▃', 3], ['▅', 5], ['▆', 6], ['▇', 7]] as const
+const LEFT_BLOCKS = [['▎', 1], ['▊', 3]] as const
+const FULL_QUADRANT = 15
+const FULL = -1
+
+const maskOf = (isInk: (x: number, y: number) => boolean) => {
+  let mask = 0
+  for (let at = 0; at < SAMPLES_PER_CELL; at += 1) if (isInk(at % SAMPLES.x, Math.floor(at / SAMPLES.x))) mask |= 1 << at
+
+  return mask
+}
+
+const quadrantAt = (x: number, y: number) => (x < SAMPLES.x / 2 ? 0 : 1) + (y < SAMPLES.y / 2 ? 0 : 2)
+
+const BLOCKS = new Map<string, number>([
+  ...QUADRANTS.map((text, quadrants) => [text, maskOf((x, y) => ((quadrants >> quadrantAt(x, y)) & 1) === 1)] as const),
+  ...LOWER_BLOCKS.map(([text, height]) => [text, maskOf((_, y) => y >= SAMPLES.y - height)] as const),
+  ...LEFT_BLOCKS.map(([text, width]) => [text, maskOf(x => x < width)] as const),
+  ['▔', maskOf((_, y) => y < 1)],
+])
+const BLOCK_TEXTS = [...BLOCKS.keys()]
+const BLOCK_MASKS = Int32Array.from(BLOCKS.values())
+
+const countBits = (mask: number) => {
+  const pairs = mask - ((mask >>> 1) & 0x55555555)
+  const nibbles = (pairs & 0x33333333) + ((pairs >>> 2) & 0x33333333)
+
+  return Math.imul((nibbles + (nibbles >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24
+}
+
+export const isMostlyInk = (text: string) => countBits(BLOCKS.get(text) ?? 0) * 2 >= SAMPLES_PER_CELL
 
 export const invertText = (text: string) => {
-  const mask = QUADRANTS.indexOf(text)
+  const quadrants = QUADRANTS.indexOf(text)
 
-  return mask < 0 ? undefined : QUADRANTS[FULL - mask]
+  return quadrants < 0 ? undefined : QUADRANTS[FULL_QUADRANT - quadrants]
+}
+
+const matchBlock = (mask: number, canInvert: boolean): BlockMatch => {
+  let nearest = 0
+  let fewest = Infinity
+  let isInverted = false
+  for (let at = 0; at < BLOCK_MASKS.length; at += 1) {
+    const wrong = countBits(mask ^ BLOCK_MASKS[at]!)
+    if (wrong < fewest) {
+      fewest = wrong
+      nearest = at
+      isInverted = false
+    }
+    if (canInvert && SAMPLES_PER_CELL - wrong < fewest) {
+      fewest = SAMPLES_PER_CELL - wrong
+      nearest = at
+      isInverted = true
+    }
+  }
+
+  return { text: BLOCK_TEXTS[nearest]!, mask: BLOCK_MASKS[nearest]!, isInverted }
 }
 
 const toByte = (value: number) => (value <= 0 ? 0 : value >= 255 ? 255 : Math.round(value))
@@ -120,10 +170,10 @@ const drawPart = ({ width, height, depths, lights, owners }: Canvas, { triangles
   }
 }
 
-const toneOf = ({ color, isGlowing }: Part, light: number) => {
+const toneOf = ({ color, isGlowing }: Part, light: number, lightSteps: number) => {
   if (isGlowing) return packColor(color[0], color[1], color[2])
 
-  const lit = light > 0 ? light : 0
+  const lit = light > 0 ? Math.min(1, (Math.floor(light * lightSteps) + 0.5) / lightSteps) : 0
   const strength = 0.5 + 0.56 * lit
   const shine = lit ** 18 * 46
 
@@ -133,7 +183,7 @@ const toneOf = ({ color, isGlowing }: Part, light: number) => {
 export const gapBetween = (a: number, b: number) =>
   Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255))
 
-const group = new Int32Array(SMOOTH.x * SMOOTH.y)
+const group = new Int32Array(SAMPLES_PER_CELL)
 
 const farthestFrom = (paint: number, count: number) => {
   let farthest = paint
@@ -149,6 +199,9 @@ const farthestFrom = (paint: number, count: number) => {
   return farthest
 }
 
+const roundPaint = (paint: number) =>
+  packColor(Math.round((paint >> 16) / COLOR_STEP) * COLOR_STEP, Math.round(((paint >> 8) & 255) / COLOR_STEP) * COLOR_STEP, Math.round((paint & 255) / COLOR_STEP) * COLOR_STEP)
+
 const meanNear = (near: number, far: number, count: number) => {
   let red = 0, green = 0, blue = 0, members = 0
   for (let at = 0; at < count; at += 1) {
@@ -161,85 +214,58 @@ const meanNear = (near: number, far: number, count: number) => {
     members += 1
   }
 
-  return { paint: packColor(red / members, green / members, blue / members), members }
+  return roundPaint(packColor(red / members, green / members, blue / members))
 }
 
-const dominantOf = (count: number) => {
-  const first = farthestFrom(group[0]!, count)
-  const second = farthestFrom(first, count)
-  if (gapBetween(first, second) < EDGE_GAP) return meanNear(first, first, count).paint
-
-  const nearFirst = meanNear(first, second, count)
-
-  return nearFirst.members * 2 >= count ? nearFirst.paint : meanNear(second, first, count).paint
-}
-
-const shrink = ({ width, height, depths, lights, owners }: Canvas, parts: readonly Part[], fine: Fineness) => {
-  const samples = new Int32Array((width / fine.x) * (height / fine.y)).fill(EMPTY)
-  const groupSize = fine.x * fine.y
-  let sample = 0
-
-  for (let y = 0; y < height; y += fine.y) {
-    for (let x = 0; x < width; x += fine.x) {
-      let count = 0
-      for (let dy = 0; dy < fine.y; dy += 1) {
-        for (let dx = 0; dx < fine.x; dx += 1) {
-          const pixel = (y + dy) * width + x + dx
-          if (depths[pixel] === Infinity) continue
-
-          group[count] = toneOf(parts[owners[pixel]!]!, lights[pixel]!)
-          count += 1
-        }
-      }
-      if (count > 0 && count * 2 >= groupSize) samples[sample] = dominantOf(count)
-      sample += 1
-    }
-  }
+const paintCanvas = ({ depths, lights, owners }: Canvas, parts: readonly Part[], lightSteps: number) => {
+  const samples = new Int32Array(depths.length).fill(EMPTY)
+  for (let at = 0; at < samples.length; at += 1) if (depths[at] !== Infinity) samples[at] = toneOf(parts[owners[at]!]!, lights[at]!, lightSteps)
 
   return samples
 }
 
-const roundPaint = (paint: number) =>
-  packColor(Math.round((paint >> 16) / COLOR_STEP) * COLOR_STEP, Math.round(((paint >> 8) & 255) / COLOR_STEP) * COLOR_STEP, Math.round((paint & 255) / COLOR_STEP) * COLOR_STEP)
+const BLANK: Cell = { text: ' ', ink: EMPTY, paper: EMPTY }
+const solidCell = (ink: number): Cell => ({ text: '█', ink, paper: EMPTY })
 
-const cornerBit = (corner: number, isInk: boolean) => (isInk ? 1 << corner : 0)
-
-export const toCell = (a: number, b: number, c: number, d: number, softGap = 0): Cell => {
-  if (a === b && b === c && c === d) return a === EMPTY ? { text: ' ', ink: EMPTY, paper: EMPTY } : { text: '█', ink: roundPaint(a), paper: EMPTY }
-
-  let count = 0
-  if (a !== EMPTY) group[count++] = a
-  if (b !== EMPTY) group[count++] = b
-  if (c !== EMPTY) group[count++] = c
-  if (d !== EMPTY) group[count++] = d
-
-  if (count < 4) {
-    const mask = cornerBit(0, a !== EMPTY) | cornerBit(1, b !== EMPTY) | cornerBit(2, c !== EMPTY) | cornerBit(3, d !== EMPTY)
-
-    return { text: QUADRANTS[mask]!, ink: roundPaint(meanNear(a, a, count).paint), paper: EMPTY }
-  }
-
-  const ink = farthestFrom(a, count)
+const toOpaqueCell = (count: number, softGap: number): Cell => {
+  const ink = farthestFrom(group[0]!, count)
   const paper = farthestFrom(ink, count)
-  if (gapBetween(ink, paper) < softGap) return { text: '█', ink: roundPaint(meanNear(ink, ink, count).paint), paper: EMPTY }
+  if (gapBetween(ink, paper) <= softGap) return solidCell(meanNear(ink, ink, count))
 
-  const isInk = (paint: number) => gapBetween(paint, ink) <= gapBetween(paint, paper)
-  const mask = cornerBit(0, isInk(a)) | cornerBit(1, isInk(b)) | cornerBit(2, isInk(c)) | cornerBit(3, isInk(d))
-  if (mask === FULL) return { text: '█', ink: roundPaint(meanNear(ink, ink, count).paint), paper: EMPTY }
+  let inked = 0
+  for (let at = 0; at < count; at += 1) if (gapBetween(group[at]!, ink) <= gapBetween(group[at]!, paper)) inked |= 1 << at
 
-  const inked = roundPaint(meanNear(ink, paper, count).paint)
-  let red = 0, green = 0, blue = 0, members = 0
-  for (let at = 0; at < count; at += 1) {
-    const paint = group[at]!
-    if (isInk(paint)) continue
+  const { text, mask, isInverted } = matchBlock(inked, true)
+  const [front, back] = isInverted ? [paper, ink] : [ink, paper]
+  if (mask === FULL) return solidCell(meanNear(front, back, count))
+  if (mask === 0) return solidCell(meanNear(back, front, count))
 
-    red += paint >> 16
-    green += (paint >> 8) & 255
-    blue += paint & 255
-    members += 1
+  return { text, ink: meanNear(front, back, count), paper: meanNear(back, front, count) }
+}
+
+export const toCell = (samples: Int32Array, width: number, corner: number, softGap = 0): Cell => {
+  let covered = 0
+  let count = 0
+  let isEven = true
+  const first = samples[corner]!
+  for (let y = 0; y < SAMPLES.y; y += 1) {
+    for (let x = 0; x < SAMPLES.x; x += 1) {
+      const paint = samples[corner + y * width + x]!
+      isEven &&= paint === first
+      if (paint === EMPTY) continue
+
+      covered |= 1 << (y * SAMPLES.x + x)
+      group[count] = paint
+      count += 1
+    }
   }
+  if (count === 0) return BLANK
+  if (isEven) return solidCell(roundPaint(first))
+  if (count === SAMPLES_PER_CELL) return toOpaqueCell(count, softGap)
 
-  return { text: QUADRANTS[mask]!, ink: inked, paper: roundPaint(packColor(red / members, green / members, blue / members)) }
+  const { text, mask } = matchBlock(covered, false)
+
+  return mask === 0 ? BLANK : { text, ink: meanNear(first, first, count), paper: EMPTY }
 }
 
 const toHex = (paint: number) => (paint === EMPTY ? undefined : `#${paint.toString(16).padStart(6, '0')}`)
@@ -257,28 +283,26 @@ const joinRuns = (cells: readonly Run[]) =>
     return runs
   }, [])
 
-export const sampleParts = (parts: readonly Part[], place: (part: Part) => Matrix, { columns, rows, rowsPerUnit, floorRows }: View): Int32Array => {
-  const fine = rows >= LARGE_ROWS ? QUICK : SMOOTH
-  const canvas = createCanvas(columns * 2 * fine.x, rows * 2 * fine.y)
-  const pixelsPerRow = 2 * fine.y
-  const lens = { width: canvas.width, height: canvas.height, scale: rowsPerUnit * pixelsPerRow, floor: floorRows * pixelsPerRow }
+export const drawParts = (parts: readonly Part[], place: (part: Part) => Matrix, lens: Lens, lightSteps = SMOOTH_LIGHT): Int32Array => {
+  const canvas = createCanvas(lens.width, lens.height)
   parts.forEach((part, owner) => drawPart(canvas, part, owner, placeVertices(part, place(part), lens)))
 
-  return shrink(canvas, parts, fine)
+  return paintCanvas(canvas, parts, lightSteps)
 }
+
+export const sampleParts = (parts: readonly Part[], place: (part: Part) => Matrix, { columns, rows, rowsPerUnit, floorRows }: View): Int32Array =>
+  drawParts(parts, place, { width: columns * SAMPLES.x, height: rows * SAMPLES.y, scale: rowsPerUnit * SAMPLES.y, floor: floorRows * SAMPLES.y })
 
 export const renderParts = (parts: readonly Part[], place: (part: Part) => Matrix, glyphs: readonly Glyph[], { columns, rows }: Size): Run[][] => {
   const rowsPerUnit = rows / VIEW_HEIGHT
   const samples = sampleParts(parts, place, { columns, rows, rowsPerUnit, floorRows: VIEW_FLOOR * rowsPerUnit })
-  const sampleAt = (x: number, y: number) => samples[y * columns * 2 + x]!
+  const width = columns * SAMPLES.x
 
   return Array.from({ length: rows }, (_, row) =>
     joinRuns(
       Array.from({ length: columns }, (_, column) => {
         const glyph = glyphs.find(({ x, y }) => Math.round(x * (columns - 1)) === column && Math.round(y * (rows - 1)) === row)
-        const x = column * 2
-        const y = row * 2
-        const { text, ink, paper } = toCell(sampleAt(x, y), sampleAt(x + 1, y), sampleAt(x, y + 1), sampleAt(x + 1, y + 1))
+        const { text, ink, paper } = toCell(samples, width, row * SAMPLES.y * width + column * SAMPLES.x)
         if (glyph && (!glyph.isBehind || ink === EMPTY)) return { text: glyph.text, color: glyph.color }
 
         return { text, color: toHex(ink), backgroundColor: toHex(paper) }

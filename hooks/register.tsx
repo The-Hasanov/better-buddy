@@ -1,11 +1,15 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 
 import type { Act, CarLook, Cue, EggWork, Identity, Kind, PackedModel, Size as BuddySize, Stage, Stats, Visit } from '../types'
 import { banishBuddy, exportBuddy, readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, saveBuddy, saveIdentity, seatBuddy, seatHatchling, writeEgg, writeEggModel } from './home'
 import type { Buddy } from './home'
 import type { PadMessage } from './pad'
-import type { PetProps } from './pet'
+import type { Canvas, PetProps, PictureFrame } from './pet'
+import { BLANK_PICTURE, paintPicture } from './picture'
+import type { Picture } from './picture'
+import { bodyPartsOf, sceneOf } from './scene'
+import { tileParts } from './tiles'
 import { clickPlayground, eggPartsOf, paintPlayground, playOnce, startGoodbye, throwToSelected } from './playground'
 import type { Playground } from './playground'
 import type { PlayNews } from './play'
@@ -42,6 +46,10 @@ const READY_EGG_ROWS = 9
 const EGG_FRAME_MS = 300
 const REST_PER_WORK = 0.5
 const SLOW_PICTURE_MS = 35
+const PICTURE_PROBE = 'picture-probe'
+const PROBE_GAP_MS = 500
+const MOST_PROBES = 12
+const TEXT_IN_PLACE_OF_PICTURE = 'draws its alt'
 const NEWEST_PICTURE_SHARE = 0.2
 const EGG_WOBBLE_FRAMES = 6
 const GUEST_ROWS = 8
@@ -97,6 +105,7 @@ const eggTickAtom = atom({ plugin: 'better-buddy', key: 'eggTick' } as const, 0)
 const neighborAtom = atom({ plugin: 'better-buddy', key: 'hasNeighbor' } as const, false)
 const hiddenAtom = atom({ plugin: 'better-buddy', key: 'isHidden' } as const, false)
 const slowAtom = atom({ plugin: 'better-buddy', key: 'isSlow' } as const, false)
+const picturesAtom = atom({ plugin: 'better-buddy', key: 'canDrawPictures' } as const, null as boolean | null)
 const giftAtom = atom({ plugin: 'better-buddy', key: 'isGiftHere' } as const, false)
 const buddiesAtom = atom({ plugin: 'better-buddy', key: 'buddies' } as const, [] as Identity[])
 
@@ -121,6 +130,9 @@ let awakening = ASLEEP
 let undrawnTicks = 0
 let viewer = EVERYBODY_HERE
 const models = new Map<string, PackedModel>()
+const pictures = new Map<string, Picture>()
+const petsInPainting = new Set<string>()
+let pictureProbe: Timer | undefined
 
 const readBond = async ($: EngineInterface, { id }: Identity): Promise<Bond> => ({
   ...NO_BOND,
@@ -480,6 +492,11 @@ const loadBuddies = async ($: EngineInterface) => {
 
 const modelOf = async ($: EngineInterface, buddyId: string) => {
   if (!models.has(buddyId)) await loadBuddies($)
+
+  return savedModelOf($, buddyId)
+}
+
+const savedModelOf = async ($: EngineInterface, buddyId: string) => {
   const egg = models.has(buddyId) ? null : await readReadyEgg($)
 
   return egg?.identity.id === buddyId ? egg.model : models.get(buddyId)
@@ -1009,7 +1026,62 @@ const eggNameOf = ({ element }: Identity) => (element ? `${element[0]!.toUpperCa
 const introduce = ({ name, species }: Identity) =>
   `${name} is the user's ${species}, a pet from the better-buddy plugin that sits beside the message box. ${name} answers in its own speech bubble. You are not ${name}, and ${name} answers the user without you. Never speak as ${name} or in its place. If the message is only for ${name}, write one short line as Claude, such as a remark that ${name} heard it.`
 
+type PetLook = Omit<PetProps, 'petKey' | 'canvas'>
+type PetSurface = 'terminal' | 'desktop'
+type PetElements = Pick<Elements['terminal'], 'Box' | 'Client' | 'Image'>
+
+const pictureKeyOf = (petKey: string) => `${petKey}-picture`
+const pictureNameOf = ({ petKey, buddyId, isEgg, element, car, size }: PetProps) => [petKey, buddyId, isEgg, element, car?.paint, car?.species, size.columns, size.rows].join(' ')
+
+const paintPet = async ($: EngineInterface, { life, situation, props }: Omit<PictureFrame, 'petKey'>) => {
+  const isBuiltByCode = props.isEgg || props.car !== null
+  const parts = bodyPartsOf(isBuiltByCode ? props : { ...props, model: await savedModelOf($, props.buddyId) })
+  if (!parts) return BLANK_PICTURE
+
+  const { value: cell } = await $.state.get({ plugin: 'engine', key: 'cellPixels' })
+  const picture = paintPicture(sceneOf(life, situation, props, parts), props.size, cell)
+  pictures.set(pictureNameOf(props), picture)
+
+  return picture
+}
+
+const showPictureFrame = async ($: EngineInterface, requestId: string, frame: PictureFrame) => {
+  if (petsInPainting.has(frame.petKey)) return
+
+  petsInPainting.add(frame.petKey)
+  const source = await paintPet($, frame).finally(() => petsInPainting.delete(frame.petKey))
+  const { deny } = await $.ui.blit({ requestId, key: pictureKeyOf(frame.petKey), source, ...frame.props.size })
+  if (deny?.includes(TEXT_IN_PLACE_OF_PICTURE)) await update($, picturesAtom, () => false)
+}
+
+const stopProbe = () => {
+  pictureProbe?.cancel()
+  pictureProbe = undefined
+}
+
+const probePictures = ($: EngineInterface, requestId: string) => {
+  if (pictureProbe) return
+
+  let probes = 0
+  pictureProbe = $.clock.every(PROBE_GAP_MS, async () => {
+    probes += 1
+    const { deny } = await $.ui.blit({ requestId, key: PICTURE_PROBE, source: BLANK_PICTURE })
+    const isDecided = deny === undefined || probes >= MOST_PROBES
+    if (!isDecided || !pictureProbe) return
+
+    stopProbe()
+    await update($, picturesAtom, () => deny === undefined)
+  })
+}
+
+const canvasOn = async ($: EngineInterface, surface: PetSurface): Promise<Canvas> => {
+  if (surface !== 'terminal') return 'tiles'
+
+  return (await read($, picturesAtom)) ? 'picture' : 'cells'
+}
+
 type PetMessage = PadMessage & {
+  picture?: PictureFrame
   propsWithoutModel?: PetProps
   touch?: 'pet' | 'tickle'
   buddyId?: string
@@ -1042,23 +1114,46 @@ const describeEgg = (egg: Identity | null, isReady: boolean, work: EggWork) => {
   }
 }
 
-const drawReadyEgg = ({ element, stats, rarity }: Identity, tick: number) => {
+const readyEggAt = ({ element, stats, rarity }: Identity, tick: number) => {
   const parts = eggPartsOf(element ?? null)
   const frame = tick % (EGG_WOBBLE_FRAMES * 2)
   const life = frame < EGG_WOBBLE_FRAMES ? { ...startAct(newborn(), 'wobble'), actTick: frame * 2 } : newborn()
-  const place = placeParts(life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats })
+  const place = placeParts(life, { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats })(parts)
 
-  return renderParts(parts, place(parts), sparksAround(shineOf(rarity), tick * 3), sizeWithin(READY_EGG_ROWS, Infinity))
+  return { parts, place, sparks: sparksAround(shineOf(rarity), tick * 3) }
 }
 
 const STILL: Pick<PetProps, 'kind' | 'car' | 'rarity' | 'cue' | 'isWorking' | 'isTyping' | 'isTalking' | 'isEggReady' | 'isCracking' | 'isPaused' | 'isSlow' | 'friendSide'> = {
   kind: 'creature', car: null, rarity: null, cue: null, isWorking: false, isTyping: false, isTalking: false, isEggReady: false, isCracking: false, isPaused: false, isSlow: false, friendSide: null,
 }
 
+const drawPet = async ($: EngineInterface, surface: PetSurface, { Box, Client, Image }: PetElements, petKey: string, look: PetLook) => {
+  const { columns, rows } = look.size
+  const props: PetProps = { ...look, petKey, canvas: await canvasOn($, surface) }
+  const pet = <Client key={petKey} module="./pet.tsx" props={props} width={columns} height={rows} />
+  if (props.canvas === 'tiles') return <Box mono>{pet}</Box>
+  if (props.canvas === 'cells') return pet
+
+  const life = look.isCracking ? startAct(newborn(), 'crack') : newborn()
+  const situation = { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: look.stats, kind: look.kind }
+  const source = pictures.get(pictureNameOf(props)) ?? (await paintPet($, { life, situation, props }))
+
+  return (
+    <Box width={columns} height={rows}>
+      <Image key={pictureKeyOf(petKey)} source={source} columns={columns} rows={rows} alt=" " />
+      <Box position="absolute" top={0} left={0}>
+        {pet}
+      </Box>
+    </Box>
+  )
+}
+
 export const register: Register = (on, options) => {
   hasVoice = options['voice'] !== false
 
   on('session.start', async ($, e, next) => {
+    stopProbe()
+    await update($, picturesAtom, () => null)
     await $.command.register({
       name: COMMAND,
       description: 'See your 3D buddies, select one, or get a new egg',
@@ -1161,8 +1256,12 @@ export const register: Register = (on, options) => {
   )
 
   on('ui.message', async ($, e, next) => {
-    const { propsWithoutModel, touch, buddyId, isRevealed, isSceneOver, key, clickAt, viewer: seenViewer } = e.data as PetMessage
+    const { picture, propsWithoutModel, touch, buddyId, isRevealed, isSceneOver, key, clickAt, viewer: seenViewer } = e.data as PetMessage
 
+    if (picture) {
+      await showPictureFrame($, e.requestId, picture)
+      return next(e)
+    }
     if (propsWithoutModel) return { props: { ...propsWithoutModel, model: await modelOf($, propsWithoutModel.buddyId) } }
     if (isRevealed) await revealNewcomer($)
     if (isSceneOver) await showPlaygroundAfterReveal($)
@@ -1198,7 +1297,9 @@ export const register: Register = (on, options) => {
     const size = pickSize(wantedRows, e.props.floatRows + ROWS_BESIDE_PROMPT, Math.min(e.props.floatColumns, e.props.maxColumns))
     if (!size) return next(e)
 
-    const { Box, Client, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const Probe = e.surface === 'terminal' && (await read($, picturesAtom)) === null ? $.ui.resolve(e).Image : null
+    if (Probe) probePictures($, e.requestId)
     const invited = waitingEgg || hasNeighbor ? null : await read($, visitAtom)
     const guestRows = invited ? Math.min(GUEST_ROWS, SIZE_ROWS[sizeOf(invited.guest)]) : GUEST_ROWS
     const guestSize: Size = { rows: guestRows, columns: Math.round(guestRows * COLUMNS_PER_ROW) }
@@ -1208,7 +1309,8 @@ export const register: Register = (on, options) => {
     const color = RARITY_COLORS[identity.rarity]
     const speaker = visit?.line?.speaker === 'guest' ? visit.guest : identity
     const width = size.columns + (visit ? GUEST_GAP + guestSize.columns : 0)
-    const props: PetProps = {
+    const bubbleOverlap = (await canvasOn($, e.surface)) === 'picture' ? 0 : BUBBLE_OVERLAP
+    const props: PetLook = {
       ...STILL,
       buddyId: identity.id,
       isEgg: waitingEgg !== null,
@@ -1228,34 +1330,29 @@ export const register: Register = (on, options) => {
 
     return (
       <Box width={width} height={1}>
+        {Probe && <Probe key={PICTURE_PROBE} source={BLANK_PICTURE} columns={1} rows={1} alt=" " />}
         <Box position="absolute" bottom={0} right={0} flexDirection="column" alignItems="center">
-          <Client key="pet" module="./pet.tsx" props={props} width={size.columns} height={size.rows} />
+          {await drawPet($, e.surface, $.ui.resolve(e), 'pet', props)}
           <Text color={color} bold>
             {waitingEgg ? eggNameOf(identity) : identity.name}
           </Text>
         </Box>
         {visit && (
           <Box position="absolute" bottom={0} right={size.columns + GUEST_GAP} flexDirection="column" alignItems="center">
-            <Client
-              key={`guest-${visit.guest.id}`}
-              module="./pet.tsx"
-              props={{
-                ...STILL,
-                buddyId: visit.guest.id,
-                isEgg: false,
-                element: visit.guest.element ?? null,
-                kind: visit.guest.kind ?? 'creature',
-                car: carLookOf(visit.guest),
-                cue: { id: 1, act: 'wave' },
-                isTalking: speaker === visit.guest,
-                friendSide: 'right',
-                tap: 'pet',
-                stats: visit.guest.stats,
-                size: guestSize,
-              }}
-              width={guestSize.columns}
-              height={guestSize.rows}
-            />
+            {await drawPet($, e.surface, $.ui.resolve(e), `guest-${visit.guest.id}`, {
+              ...STILL,
+              buddyId: visit.guest.id,
+              isEgg: false,
+              element: visit.guest.element ?? null,
+              kind: visit.guest.kind ?? 'creature',
+              car: carLookOf(visit.guest),
+              cue: { id: 1, act: 'wave' },
+              isTalking: speaker === visit.guest,
+              friendSide: 'right',
+              tap: 'pet',
+              stats: visit.guest.stats,
+              size: guestSize,
+            })}
             <Text color={RARITY_COLORS[visit.guest.rarity]} bold>
               {visit.guest.name}
             </Text>
@@ -1265,7 +1362,7 @@ export const register: Register = (on, options) => {
           <Box
             position="absolute"
             bottom={visit ? GUEST_ROWS + 1 : BUBBLE_BOTTOM}
-            right={size.columns - BUBBLE_OVERLAP}
+            right={size.columns - bubbleOverlap}
             width={BUBBLE_COLUMNS}
             borderStyle="round"
             borderColor={RARITY_COLORS[speaker.rarity]}
@@ -1285,11 +1382,24 @@ export const register: Register = (on, options) => {
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const hasRoom = e.props.maxRows > READY_EGG_ROWS + 1
-    const lines = hasRoom ? drawReadyEgg(egg, await read($, eggTickAtom)) : []
+    const { parts, place, sparks } = readyEggAt(egg, await read($, eggTickAtom))
+    const eggSize = sizeWithin(READY_EGG_ROWS, Infinity)
+    const isDesktop = e.surface === 'desktop'
+    const lines = hasRoom && !isDesktop ? renderParts(parts, place, sparks, eggSize) : []
+    const tiles = hasRoom && isDesktop ? tileParts(parts, place, eggSize) : []
 
     return (
       <Box width={e.props.bodyColumns} justifyContent="flex-end">
-        {hasRoom ? (
+        {hasRoom && isDesktop ? (
+          <Box flexDirection="column" alignItems="center">
+            <Box mono width={eggSize.columns} height={eggSize.rows}>
+              {tiles.map(({ left, top, width, height, color }) => (
+                <Box position="absolute" left={left} top={top} width={width} height={height} backgroundColor={color} />
+              ))}
+            </Box>
+            <Button key="open-egg" label={OPEN_EGG} variant="primary" onPress={() => openEgg($)} />
+          </Box>
+        ) : hasRoom ? (
           <Button key="open-egg" label={OPEN_EGG} plain onPress={() => openEgg($)}>
             <Box flexDirection="column" alignItems="center">
               {lines.map(runs => (
@@ -1351,7 +1461,7 @@ export const register: Register = (on, options) => {
     const isCar = identity?.kind === 'car'
     const hasRoomForAllButtons = hasCard || !isCar
     const size = isPlayground ? sizeWithin(area.rows - 2, area.columns) : sizeWithin(rows - HINT_LINES, columns)
-    const props: PetProps = {
+    const props: PetLook = {
       ...STILL,
       buddyId: stage.buddyId,
       isEgg: !identity,
@@ -1371,7 +1481,7 @@ export const register: Register = (on, options) => {
     if (!isPlayground) {
       return (
         <Box flexDirection="column" width={columns} height={rows} alignItems="center" justifyContent="center">
-          <Client key="stage" module="./pet.tsx" props={props} width={size.columns} height={size.rows} />
+          {await drawPet($, e.surface, $.ui.resolve(e), 'stage', props)}
           <Client key={PAD} module="./pad.tsx" props={{ columns, rows: 1 }} width={columns} height={1} autoFocus />
           {stage.scene === 'reveal' && (
             <Text color={color} bold>
@@ -1419,7 +1529,7 @@ export const register: Register = (on, options) => {
             </Box>
           ) : (
             <Box flexDirection="column" width={area.columns} height={area.rows} alignItems="center">
-              <Client key="stage" module="./pet.tsx" props={props} width={size.columns} height={size.rows} />
+              {await drawPet($, e.surface, $.ui.resolve(e), 'stage', props)}
               <Box flexDirection="row" gap={2}>
                 {selectableIds(buddies, isGiftHere).map(id => (
                   <Button key={`select-${id}`} label={id === GIFT_ID ? GIFT_TEXT.title : (buddies.find(buddy => buddy.id === id)?.name ?? eggLabelOf(egg, isEggReady))} onPress={() => lookAt($, id)} />
@@ -1432,7 +1542,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="column" width={CARD_COLUMNS} paddingLeft={CARD_PADDING}>
               {portraitSize && (
                 <Box justifyContent="center" flexShrink={0}>
-                  <Client key={`portrait-${stage.buddyId}`} module="./pet.tsx" props={{ ...props, size: portraitSize, isSlow }} width={portraitSize.columns} height={portraitSize.rows} />
+                  {await drawPet($, e.surface, $.ui.resolve(e), `portrait-${stage.buddyId}`, { ...props, size: portraitSize, isSlow })}
                 </Box>
               )}
               <Text color={color} bold>

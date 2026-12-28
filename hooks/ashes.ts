@@ -1,9 +1,10 @@
-import { EMPTY, packColor } from './render'
+import { EMPTY, packColor, SAMPLES } from './render'
 
 export type Picture = { columns: number; rows: number; samples: Int32Array }
 export const ASH_TICKS = 62
 
-const FLAKES_PER_SAMPLE = 3
+export const FLAKE = { x: SAMPLES.x / 2, y: SAMPLES.y / 2 }
+const FLAKES_PER_SOURCE = 3
 const LAST_START = 0.55
 const CHAR_TICKS = 6
 const SHORTEST_FLIGHT = 9
@@ -19,7 +20,7 @@ const chanceOf = (seed: number) => {
 }
 
 const depthsOf = ({ columns, samples }: Picture) => {
-  const width = columns * 2
+  const width = columns * SAMPLES.x
   const depths = new Int16Array(samples.length)
   let edge: number[] = []
   for (let at = 0; at < samples.length; at += 1) if (samples[at] === EMPTY) edge.push(at)
@@ -46,7 +47,7 @@ const startsOf = (picture: Picture) => {
   const known = startsByPicture.get(picture)
   if (known) return known
 
-  const width = picture.columns * 2
+  const width = picture.columns * SAMPLES.x
   const depths = depthsOf(picture)
   const deepest = depths.reduce((most, depth) => Math.max(most, depth), 1)
   const starts = Float32Array.from(depths, (depth, at) => {
@@ -78,20 +79,23 @@ export const burnAway = (picture: Picture, tick: number): Int32Array => {
 
 export const scatterAshes = (picture: Picture, tick: number, put: (x: number, y: number, paint: number) => void) => {
   const starts = startsOf(picture)
-  const width = picture.columns * 2
+  const width = picture.columns * SAMPLES.x
 
-  for (let at = 0; at < starts.length; at += 1) {
+  for (let source = 0; source < starts.length / (FLAKE.x * FLAKE.y); source += 1) {
+    const sourceX = source % (width / FLAKE.x)
+    const sourceY = Math.floor(source / (width / FLAKE.x))
+    const at = sourceY * FLAKE.y * width + sourceX * FLAKE.x
     const age = tick - starts[at]!
     if (age <= 0 || age > LONGEST_FLIGHT || picture.samples[at] === EMPTY) continue
 
-    for (let flake = 0; flake < FLAKES_PER_SAMPLE; flake += 1) {
-      const chance = chanceOf(at * FLAKES_PER_SAMPLE + flake + 0.5)
-      const otherChance = chanceOf(at + flake * 977.7)
+    for (let flake = 0; flake < FLAKES_PER_SOURCE; flake += 1) {
+      const chance = chanceOf(source * FLAKES_PER_SOURCE + flake + 0.5)
+      const otherChance = chanceOf(source + flake * 977.7)
       if (age > SHORTEST_FLIGHT + chance * (LONGEST_FLIGHT - SHORTEST_FLIGHT)) continue
 
-      const x = (at % width) + age * (0.3 + age * 0.03 + chance * 0.9) + Math.sin(age * 0.45 + otherChance * 6) * 1.3
-      const y = Math.floor(at / width) - age * (otherChance * 0.4 + age * 0.018 - 0.06) + Math.sin(age * 0.3 + chance * 6) * 0.8
-      put(Math.round(x), Math.round(y), ASHES[Math.floor(otherChance * ASHES.length)]!)
+      const x = sourceX + age * (0.3 + age * 0.03 + chance * 0.9) + Math.sin(age * 0.45 + otherChance * 6) * 1.3
+      const y = sourceY - age * (otherChance * 0.4 + age * 0.018 - 0.06) + Math.sin(age * 0.3 + chance * 6) * 0.8
+      put(Math.round(x * FLAKE.x), Math.round(y * FLAKE.y), ASHES[Math.floor(otherChance * ASHES.length)]!)
     }
   }
 }

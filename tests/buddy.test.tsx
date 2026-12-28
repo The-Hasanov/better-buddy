@@ -9,11 +9,15 @@ import { buildCrackingEgg, isPackedModel, unpackModel } from '../hooks/mesh'
 import { shineOf, sparksAround } from '../hooks/rarity'
 import type { Situation } from '../hooks/behavior'
 import { ASH_TICKS, burnAway, scatterAshes } from '../hooks/ashes'
-import { EMPTY } from '../hooks/render'
+import { EMPTY, SAMPLES, toCell } from '../hooks/render'
 import { buildGlb, buildStl } from '../hooks/export'
 import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
+import { paintPicture } from '../hooks/picture'
+import { hasSign } from '../hooks/signs'
+import { MOST_TILES, tileParts } from '../hooks/tiles'
+import { ELEMENTS } from '../hooks/elements'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
 import { placeWithSmoke } from '../hooks/smoke'
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
@@ -64,9 +68,10 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const toasts: string[] = []
   const opened: { id: string; placement?: string }[] = []
   const blits: string[] = []
+  const pictures: { key: string; rgba: string }[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
-  const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, hatcher: { status: 'running', taskStatus: 'running' } }
+  const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, canDrawPictures: false, hatcher: { status: 'running', taskStatus: 'running' } }
   on('store.get', (_, e) => {
     if (e.key === 'isHidden') terminal.wakes += 1
     return { value: stored.get(e.key) } as never
@@ -127,7 +132,12 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: { isPlaced: true } } as never
   })
   on('ui.blit', async (_, e) => {
-    blits.push((e as { cells: string }).cells)
+    const { cells, source, key } = e as { cells?: string; source?: { rgba: string }; key: string }
+    if (source) {
+      pictures.push({ key, ...source })
+      return { value: terminal.canDrawPictures ? {} : { deny: 'the Image draws its alt here' } } as never
+    }
+    blits.push(cells!)
     if (terminal.blitMs > 0) await clock.sleep(terminal.blitMs)
     return { value: {} } as never
   })
@@ -143,7 +153,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: undefined } as never
   })
 
-  return { clock, asked, submitted, spawned, toasts, opened, files, blits, stored, disk, terminal }
+  return { clock, asked, submitted, spawned, toasts, opened, files, blits, pictures, stored, disk, terminal }
 }
 
 const begin = { cwd: '/', surface: 'terminal', isInteractive: true } as const
@@ -974,6 +984,215 @@ test('buddies walk around each other and do not walk for ever', () => {
   expect(mixedPairs / pairs < 0.005).toBe(true)
 })
 
+test('a cell shows an edge at one eighth of its height, with or without a background', () => {
+  const [red, blue] = [0xf00000, 0x0000f0]
+  const cellOf = (paintAt: (x: number, y: number) => number) =>
+    toCell(Int32Array.from({ length: SAMPLES.x * SAMPLES.y }, (_, at) => paintAt(at % SAMPLES.x, Math.floor(at / SAMPLES.x))), SAMPLES.x, 0)
+
+  expect(cellOf(() => EMPTY)).toEqual({ text: ' ', ink: EMPTY, paper: EMPTY })
+  expect(cellOf(() => red)).toEqual({ text: '█', ink: red, paper: EMPTY })
+  expect(cellOf((_, y) => (y >= 5 ? red : EMPTY))).toEqual({ text: '▃', ink: red, paper: EMPTY })
+  expect(cellOf((_, y) => (y >= 5 ? red : blue))).toEqual({ text: '▃', ink: red, paper: blue })
+  expect(cellOf((_, y) => (y < 3 ? red : blue))).toEqual({ text: '▅', ink: blue, paper: red })
+  expect(cellOf(x => (x < 1 ? red : blue))).toEqual({ text: '▎', ink: red, paper: blue })
+  expect(cellOf((x, y) => (x < 2 && y < 4 ? red : EMPTY))).toEqual({ text: '▘', ink: red, paper: EMPTY })
+})
+
+const DESKTOP_CELL = { ...CELL, surface: 'desktop' } as unknown as typeof CELL
+const DESKTOP_PANE = { ...PANE, surface: 'desktop' } as unknown as typeof CELL
+const PROBE_MS = 600
+
+test('a terminal that can draw pictures shows the buddy in real pixels, and a click still pets it', async ($, on) => {
+  const { clock, terminal, pictures } = setUp(on, hatched())
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  await clock.advance(9_000)
+  const ui = await $.ui.mount(CELL)
+  await ui.advance(200)
+  expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
+
+  await clock.advance(PROBE_MS)
+  await settle(clock)
+  await ui.advance(400)
+  await settle(clock)
+  expect((await ui.findAll({ type: 'Text', in: 'pet' })).length).toBe(0)
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(pictures.filter(({ key }) => key === 'pet-picture').length > 0).toBe(true)
+
+  await ui.pointer({ type: 'down', x: 12, y: 5, button: 'left' })
+  await settle(clock)
+  expect(await ui.find({ type: 'Text', text: /nice|More|favorite/ })).toBeDefined()
+  const boxes = (await ui.findAll({ type: 'Box' })) as unknown as { props: { borderStyle?: string; right?: number } }[]
+  const bubble = boxes.find(({ props }) => props.borderStyle === 'round')
+  const image = (await ui.find({ type: 'Image' })) as unknown as { props: { columns: number } }
+  expect(bubble!.props.right! >= image.props.columns).toBe(true)
+
+  terminal.canDrawPictures = false
+  await ui.advance(400)
+  await settle(clock)
+  await ui.advance(400)
+  expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
+  await ui.unmount()
+})
+
+test('a terminal without pictures keeps the block characters, and the plugin stops its questions', async ($, on) => {
+  const { clock, pictures } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(CELL)
+  await clock.advance(10_000)
+  await settle(clock)
+  const asked = pictures.length
+  await clock.advance(10_000)
+  await ui.advance(200)
+
+  expect(asked > 0).toBe(true)
+  expect(pictures.length).toBe(asked)
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text', in: 'pet' })).length > 30).toBe(true)
+  await ui.unmount()
+})
+
+test('the desktop app draws the buddy with colored boxes, beside the prompt and in the pane', async ($, on) => {
+  const { clock } = setUp(on, hatched())
+  await $.session.start(begin)
+  await settle(clock)
+  const ui = await $.ui.mount(DESKTOP_CELL)
+  await ui.advance(400)
+  const boxes = await ui.findAll({ type: 'Box', in: 'pet' })
+  expect(boxes.length > 100 && boxes.length <= MOST_TILES + 20).toBe(true)
+  expect(await ui.find({ type: 'Text', in: 'pet', text: /[▀▄█▌]/ })).toBeUndefined()
+  await ui.unmount()
+
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(DESKTOP_PANE)
+  await pane.advance(400)
+  expect((await pane.findAll({ type: 'Box', in: 'stage' })).length > 100).toBe(true)
+  await pane.unmount()
+})
+
+const buildCrackingEggParts = (element: Identity['element'] | null) => unpackModel(buildCrackingEgg(element ?? null))
+const DESKTOP_BAND = { ...BAND, surface: 'desktop' } as unknown as typeof CELL
+type Clock = Parameters<typeof settle>[0]
+type Drawn = { find: (query: { type: 'Image' }) => Promise<unknown> }
+const findPictures = async (clock: Clock) => {
+  await clock.advance(PROBE_MS)
+  await settle(clock)
+}
+const sourceIn = async (ui: Drawn) => ((await ui.find({ type: 'Image' })) as { props: { source: { rgba: string; width: number } } } | undefined)?.props.source
+
+test('with pictures, an egg that grows shows beside the prompt', async ($, on) => {
+  const { clock, terminal } = setUp(on, { 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }) })
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await findPictures(clock)
+  expect((await sourceIn(cell))!.width > 1).toBe(true)
+  await cell.unmount()
+})
+
+test('with pictures, the pane shows each buddy, the egg and the gift', async ($, on) => {
+  const { clock, terminal } = setUp(on, { ...withPip(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }) })
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await findPictures(clock)
+  await cell.unmount()
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  for (let step = 0; step < 5; step += 1) {
+    expect((await sourceIn(pane))!.width > 1).toBe(true)
+    await pane.key({ key: 'right', in: 'pad' })
+    await settle(clock)
+  }
+  await pane.unmount()
+})
+
+test('with pictures, a new car color changes the portrait at once', async ($, on) => {
+  const car: Identity = { ...rollIdentity(() => 0, 0, 'gift'), name: 'Turbo' }
+  const { clock, terminal } = setUp(on, { 'identity.json': JSON.stringify(car), 'model.json': JSON.stringify(buildCar(car)) })
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await findPictures(clock)
+  await cell.unmount()
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  const before = await sourceIn(pane)
+  await pane.key({ key: 'c', in: 'pad' })
+  await settle(clock)
+
+  expect(before).toBeDefined()
+  expect((await sourceIn(pane))!.rgba).not.toBe(before!.rgba)
+  await pane.unmount()
+})
+
+test('with pictures, a ready egg stays closed on the first picture', async ($, on) => {
+  const { clock, terminal, files } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }) })
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await findPictures(clock)
+  await cell.unmount()
+  const model = { ...DUMPLING, id: 'hatchling' }
+  files['egg/model.json'] = JSON.stringify(model)
+  await clock.advance(2_100)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  const first = (await pane.find({ type: 'Image' })) as unknown as { props: { source: { rgba: string }; columns: number; rows: number } }
+  const situation: Situation = { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: MOCHI.stats, kind: 'creature' }
+  const { source, columns, rows } = first.props
+  const parts = unpackModel(model)
+  const closed = hatchScene(startAct(newborn(), 'crack'), situation, MOCHI.element ?? null, MOCHI.rarity, buildCrackingEggParts(MOCHI.element ?? null), parts)
+
+  expect(source.rgba).toBe(paintPicture(closed, { columns, rows }).rgba)
+  await pane.unmount()
+})
+
+test('on the desktop, a ready egg shows and its button opens it', async ($, on) => {
+  const { clock, opened } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }), 'egg/model.json': JSON.stringify(DUMPLING) })
+  await $.session.start(begin)
+  await settle(clock)
+  await clock.advance(2_100)
+  await settle(clock)
+  const band = await $.ui.mount(DESKTOP_BAND)
+  expect((await band.findAll({ type: 'Box' })).length > 50).toBe(true)
+  await band.press({ key: 'open-egg' })
+  await settle(clock)
+  expect(opened.length).toBe(1)
+  await band.unmount()
+})
+
+test('each body fits the limits of a picture and of the desktop tree, and each sign has a picture', () => {
+  const situation: Situation = { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: MOCHI.stats }
+  const looks = [DUMPLING, buildMuse(MOCHI), buildImp(MOCHI), buildCar({ id: '1', species: 'suv', paint: 'red' })].map(unpackModel)
+  for (const parts of looks) {
+    const place = placeParts(newborn(), situation)(parts)
+    for (const rows of [6, 12, 28]) {
+      const size = { rows, columns: Math.round(rows * 2.17) }
+      const tiles = tileParts(parts, place, size)
+      expect(tiles.length > 50 && tiles.length <= MOST_TILES).toBe(true)
+      expect(JSON.stringify(tiles.map(tile => ({ type: 'Box', props: { position: 'absolute', ...tile } }))).length < 100_000).toBe(true)
+      const { rgba, width, height } = paintPicture({ parts, place, glyphs: [] }, size, { width: 18, height: 40 })
+      expect(atob(rgba).length).toBe(width * height * 4)
+      expect(width * height < 92_000).toBe(true)
+    }
+  }
+  for (const text of [...Object.values(ELEMENTS).map(({ glyph }) => glyph), 'z', '♥', '♪', '!', '?', '⋈', '×', '✦', '·']) expect(hasSign(text)).toBe(true)
+})
+
 test('the playground never needs more color pairs than the terminal can keep', () => {
   let seed = 3
   const randomColor = () => (seed = (seed * 16807) % 2147483647) & 0xffffff
@@ -1031,7 +1250,7 @@ test('a shaken apple falls, exactly one buddy eats it, and it grows again', () =
 })
 
 test('a buddy that leaves becomes ash from the edge inward, until nothing is left', () => {
-  const picture = { columns: 6, rows: 6, samples: new Int32Array(144).map((_, at) => (at % 12 > 0 && at % 12 < 11 && at > 11 && at < 132 ? 0x2fc9a8 : EMPTY)) }
+  const picture = { columns: 6, rows: 6, samples: new Int32Array(24 * 48).map((_, at) => (at % 24 > 1 && at % 24 < 22 && at >= 24 * 4 && at < 24 * 44 ? 0x2fc9a8 : EMPTY)) }
   const solidAt = (tick: number) => burnAway(picture, tick).filter(paint => paint !== EMPTY).length
   const flakesAt = (tick: number) => {
     let flakes = 0
@@ -1040,14 +1259,14 @@ test('a buddy that leaves becomes ash from the edge inward, until nothing is lef
   }
   const solids = Array.from({ length: ASH_TICKS + 1 }, (_, tick) => solidAt(tick))
 
-  expect(solids[0]).toBe(100)
+  expect(solids[0]).toBe(800)
   expect(solids.every((solid, tick) => tick === 0 || solid <= solids[tick - 1]!)).toBe(true)
   expect(solids[ASH_TICKS]).toBe(0)
   expect(flakesAt(ASH_TICKS / 2) > 30).toBe(true)
   expect(flakesAt(ASH_TICKS)).toBe(0)
   const half = burnAway(picture, 18)
-  expect(half[12 * 6 + 5]).not.toBe(EMPTY)
-  expect(half[12 * 6 + 10]).toBe(EMPTY)
+  expect(half[24 * 24 + 11]).not.toBe(EMPTY)
+  expect(half[24 * 24 + 21]).toBe(EMPTY)
 })
 
 test('a buddy says goodbye on the playground before it leaves', async ($, on) => {
