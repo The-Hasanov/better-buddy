@@ -19,6 +19,9 @@ const CAMERA_DISTANCE = 5
 const CAMERA_PITCH = 0.17
 const LIGHT: Vector = [-0.44, 0.68, -0.59]
 const COLOR_STEP = 12
+const FULL_LIGHT = 1.06
+const SHADOW_TINT: Vector = [0.54, 0.5, 0.7]
+const SHINE = 30
 const SMOOTH_LIGHT = 255
 const QUADRANTS = [' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█']
 const LOWER_BLOCKS = [['▁', 1], ['▂', 2], ['▃', 3], ['▅', 5], ['▆', 6], ['▇', 7]] as const
@@ -175,10 +178,10 @@ const toneOf = ({ color, isGlowing }: Part, light: number, lightSteps: number) =
   if (isGlowing) return packColor(color[0], color[1], color[2])
 
   const lit = light > 0 ? Math.min(1, (Math.floor(light * lightSteps) + 0.5) / lightSteps) : 0
-  const strength = 0.5 + 0.56 * lit
-  const shine = lit ** 18 * 46
+  const shine = lit ** 18 * SHINE
+  const paint = (channel: 0 | 1 | 2) => color[channel] * (SHADOW_TINT[channel] + (FULL_LIGHT - SHADOW_TINT[channel]) * lit) + shine
 
-  return packColor(color[0] * strength + shine, color[1] * strength + shine, color[2] * strength + shine)
+  return packColor(paint(0), paint(1), paint(2))
 }
 
 export const gapBetween = (a: number, b: number) =>

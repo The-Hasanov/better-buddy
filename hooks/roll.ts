@@ -13,6 +13,7 @@ export const SPECIES = [
   ['fox kit', 'a small fox with large pointed ears and a bushy tail with a light tip'],
   ['fennec fox', 'a small fennec fox with very large ears and a bushy tail'],
   ['tiger cub', 'a small tiger with stripes, round ears and a ringed tail'],
+  ['leopard cub', 'a small leopard with dark spots, round ears and a long spotted tail'],
   ['lion cub', 'a small lion with a big soft mane and a tail with a tuft'],
   ['kitten', 'a small striped cat with pointed ears and a curled tail'],
   ['koala', 'a sleepy koala with very large fluffy ears and a big nose'],
@@ -41,12 +42,9 @@ export const SPECIES = [
   ['turtle', 'a small turtle with a large round shell'],
   ['unicorn', 'a small unicorn with a short horn and a soft mane'],
   ['baby dinosaur', 'a small dinosaur with round plates on its back and a thick tail'],
-  ['mushroom sprite', 'a tiny forest sprite with a spotted mushroom cap and stubby feet'],
   ['seal pup', 'a round seal pup with light brows, flippers and soft spots'],
   ['bat', 'a small bat with big ears, wide wings and two tiny fangs'],
-  ['kappa', 'a small kappa with a dish of water on its head, a beak and a round shell'],
   ['eaglet', 'a proud eaglet with a light head, a curved beak and spread wings'],
-  ['angel sprite', 'a tiny angel with a halo, curly hair and soft, feathered wings'],
 ] as const
 
 const NAMES = ['Mochi', 'Pip', 'Biscuit', 'Nori', 'Pudding', 'Tofu', 'Waffle', 'Juniper', 'Bean', 'Miso', 'Clover', 'Pixel', 'Noodle', 'Olive', 'Sprout', 'Kiwi', 'Maple', 'Dumpling', 'Ziggy', 'Pebble',

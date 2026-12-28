@@ -1,60 +1,87 @@
-import { ball, limb, mirror, pointOn } from './shapes.mjs'
+import { ball, limb, mirror, pointOn, shift } from './shapes.mjs'
 
-export const HEAD = { at: [0, 0, 42], d: [41, 34, 31] }
-export const BODY = { at: [0, 1, 14.5], d: [31, 27, 27] }
+export const HEAD = { at: [0, 0, 42], d: [46, 35, 31] }
+export const BODY = { at: [0, 1, 13.5], d: [34, 29, 26] }
 export const TOP = [0, -4, 54.6]
 export const BELLY = [0, -15.4, 11]
 export const onHead = pointOn(HEAD.at, HEAD.d)
 export const onBody = pointOn(BODY.at, BODY.d)
 
 const SNOUTS = {
-  short: { shapes: [ball([0, -15, 35.3], [19, 14, 11.5])], nose: [0, -21.4, 38.2] },
-  muzzle: { shapes: [ball([4.2, -15.5, 34.8], [11.5, 12, 10], { pair: true }), ball([0, -15.5, 37], [12, 12, 9], { blend: 4 })], nose: [0, -21.2, 38.6] },
-  long: { shapes: [ball([0, -14.5, 35.6], [19, 14, 12]), ball([0, -20.5, 36], [11, 11, 8.6], { blend: 5 })], nose: [0, -25.6, 38] },
-  wide: { shapes: [ball([5, -15.5, 35], [17, 14, 13], { pair: true }), ball([0, -15.5, 35.4], [18, 14, 13])], nose: null },
+  short: { at: [0, -14.5, 35], d: [25, 15, 13], nose: [0, -21.4, 39] },
+  muzzle: { at: [0, -14.5, 35], d: [27, 15.5, 13.5], nose: [0, -21.6, 39.2] },
+  long: { at: [0, -16, 35], d: [23, 19, 13], nose: [0, -25, 38.8] },
+  wide: { at: [0, -14.5, 35], d: [31, 17, 15], nose: null },
+}
+const NOSE = [10.5, 6.4, 7.2]
+
+export const addSmile = ({ add, between, chance }, { at, d }, { reach = 58, dip = 34, rise = 4 } = {}) => {
+  const lip = pointOn(at, d)
+  const [width, depth, smirk] = [reach * between(0.8, 1.06), dip * between(0.85, 1.15), between(-5, 5)]
+  const curve = [-1, -0.6, -0.25, 0, 0.25, 0.6, 1].map(share => lip(width * share, rise + smirk * share - (depth + rise) * (1 - share ** 2), 0.1))
+  add('head_mouth', 'eye', [limb(curve, 1.5)], { detail: 0.35 })
+
+  const toothSide = chance(0.5) ? 1 : -1
+  if (chance(0.4)) add('head_tooth', 'shine', [limb([curve[3 + toothSide * 2], shift(curve[3 + toothSide * 2], [0, -0.3, 2.6])], [3, 1.6])], { detail: 0.35 })
 }
 
-export const addSnout = ({ add }, kind, role = 'light', name = 'head_snout') => {
-  const { shapes, nose } = SNOUTS[kind]
-  add(name, role, shapes, { detail: 0.5 })
-  if (nose) add('head_nose', 'eye', [ball(nose, [5.6, 4, 3.9])], { detail: 0.4 })
+export const addNose = ({ add }, at, d = NOSE) => add('head_nose', 'eye', [ball(at, d)], { detail: 0.4 })
+
+export const addSnout = (kit, kind, role = 'light', name = 'head_snout') => {
+  const { at, d: [wide, deep, high], nose } = SNOUTS[kind]
+  const d = [wide * kit.between(0.92, 1.1), deep, high * kit.between(0.95, 1.06)]
+  kit.add(name, role, [ball(at, d)], { detail: 0.5 })
+  addSmile(kit, { at, d })
+  if (nose) addNose(kit, nose)
 }
 
-export const addFace = ({ add }, { role = 'light', wide = 17, high = 21 } = {}) =>
-  add('head_face', role, [ball([7.6, -9.6, 42.6], [wide, 15.6, high], { pair: true }), ball([0, -10.4, 36.5], [24, 15, 14], { blend: 5 })], { detail: 0.6 })
+const JAW = { at: [0, -10.4, 36], d: [29, 17, 15] }
+
+export const addFace = (kit, { role = 'light', wide = 20, high = 23, hasSmile = true } = {}) => {
+  kit.add('head_face', role, [ball([9.4, -9.4, 42.6], [wide, 16, high], { pair: true }), ball(JAW.at, JAW.d, { blend: 5 })], { detail: 0.6 })
+  if (hasSmile) addSmile(kit, JAW, { reach: 48, dip: 26 })
+}
 
 export const addBase = (kit, options = {}) => {
-  const { body = {}, head = {}, belly = 'light', eyes = {}, blush = true, armRole = 'main', legRole = 'main', arms = 'arm', legs = 'leg', cheeks = 19 } = options
+  const { body = {}, head = {}, belly = 'light', eyes = {}, blush = true, sockets = true, armRole = 'main', legRole = 'main', arms = 'arm', legs = 'leg', cheeks = 22 } = options
   const { add, both } = kit
-  const chubby = kit.between(0.96, 1.06)
+  const chubby = kit.between(0.88, 1.12)
+  const eyeLean = kit.between(8, 20)
+  const eyeSize = kit.between(0.9, 1.08)
   const [bodyWide, bodyDeep, bodyHigh] = body.d ?? BODY.d
-  const { x = 10, y = -14.6, z = 43.6, d = [9.5, 7, 11.5] } = eyes
+  const { x = 11.8, y = -14.2, z = 44, d: usualEye = [10.8, 7, 14] } = eyes
+  const d = usualEye.map(value => value * eyeSize)
 
-  add('body', 'main', [ball(BODY.at, [bodyWide * chubby, bodyDeep, bodyHigh]), ball([0, 2, 24], [22, 20, 20], { blend: 8 })])
-  if (belly) add('body_belly', belly, [ball([0, -4.6, 14.5], [23 * chubby, 21, 23]), ball([0, -2.5, 22], [15, 16, 15], { blend: 6 })])
-  add('head', 'main', [ball(HEAD.at, head.d ?? HEAD.d), ball([11, -5, 36.5], [cheeks, 20, 17], { pair: true, blend: 7 })])
-  both('eye', 'eye', side => [ball([x * side, y, z], d)], { detail: 0.4 })
-  both('eye_shine', 'shine', side => [ball([x * side + 1.7, y - 2.6, z + 2.6], [4.2, 3.4, 4.8])], { detail: 0.3 })
-  if (blush) both('head_blush', 'blush', side => [ball([15 * side, -11.8, 36], [8, 6, 5.5])], { detail: 0.5 })
+  add('body', 'main', [ball(BODY.at, [bodyWide * chubby, bodyDeep, bodyHigh]), ball([0, 2, 24], [21, 19, 18], { blend: 8 })])
+  if (belly) add('body_belly', belly, [ball([0, -5.2, 13], [25 * chubby, 21.6, 22]), ball([0, -2.5, 22], [15, 16, 15], { blend: 6 })])
+  add('head', 'main', [ball(HEAD.at, head.d ?? HEAD.d), ball([12.5, -4.5, 36], [cheeks, 21, 18], { pair: true, blend: 7 })])
+  if (sockets) both('head_socket', 'soft', side => [ball([(x + 0.6) * side, y + 4, z + 0.2], [d[0] * 1.72, 9.4, d[2] * 1.6], { turn: [0, eyeLean * side, 0] })], { detail: 0.5 })
+  both('eye', 'eye', side => [ball([x * side, y, z], d, { turn: [0, eyeLean * side, 0] })], { detail: 0.4 })
+  both('eye_iris', 'iris', side => [ball([(x - 0.5) * side, y - 0.75, z - 3], [d[0] * 0.74, 6, d[2] * 0.5], { turn: [0, eyeLean * side, 0] })], { detail: 0.3 })
+  both('eye_shine', 'shine', side => [ball([x * side + 1.8, y - 2.4, z + 3.2], [4.4, 3.4, 5]), ball([x * side - 2, y - 2.8, z - 3], [1.9, 2.4, 2.1], { blend: 0 })], { detail: 0.3 })
+  if (blush) both('head_blush', 'blush', side => [ball([18 * side, -11, 35.6], [8.4, 6, 5.4])], { detail: 0.5 })
+  if (blush && kit.chance(0.4)) both('head_freckles', 'second', side => [[14.4, 39.4], [17.4, 40], [16, 37.4]].map(([away, high]) => ball([away * side, -14.6 + (away - 14.4) * 0.6, high - 6], [1.9, 2.6, 1.9], { blend: 0 })), { detail: 0.4, blend: 0 })
   if (arms) ARMS[arms](kit, armRole)
   if (legs) LEGS[legs](kit, legRole)
 }
 
+const digits = (side, x, y, z, apart, d) => [-1, 0, 1].map(at => ball([(x + at * apart) * side, y + Math.abs(at) * 1.2, z], d, { blend: 1.2 }))
+
 const ARMS = {
-  arm: ({ both }, role) => both('arm', role, side => [limb(mirror([[9.5, 0, 24], [15.5, -7, 19.5], [15, -13, 17.5]], side), [9, 8.5, 7.5])]),
-  long: ({ both }, role) => both('arm', role, side => [limb(mirror([[9.5, 0, 25], [18, -4, 18], [18.5, -9, 10]], side), [9, 8.5, 8])]),
+  arm: ({ both }, role) => both('arm', role, side => [limb(mirror([[9.5, 0, 24.5], [17.5, -4.5, 19.5], [18, -11, 15]], side), [8, 10.4, 11.6]), ...digits(side, 17.6, -16.4, 13.4, 3.5, [4.6, 4.8, 5])]),
+  long: ({ both }, role) => both('arm', role, side => [limb(mirror([[9.5, 0, 25], [19.5, -3, 18.5], [21, -8, 10.5]], side), [8, 9.6, 11.4]), ...digits(side, 20.8, -12.8, 7.8, 3.5, [4.6, 4.8, 5])]),
   flipper: ({ both }, role) => both('arm', role, side => [limb(mirror([[11, 1, 25], [18, -1, 18], [21, -3, 10]], side), [[7, 9, 9], [6, 11, 10], [4.5, 7, 6]])]),
   wing: ({ both }, role) => both('wing', role, side => [limb(mirror([[11, 1, 25], [17.5, 0, 18], [18.5, 1, 10]], side), [[7, 11, 9], [7, 15, 12], [4.5, 8, 6]])]),
 }
 
 const LEGS = {
-  leg: ({ both }, role) => both('leg', role, side => [ball([11 * side, -4, 8.2], [14, 16, 15]), ball([12 * side, -10, 4.9], [12.5, 15, 8.4], { blend: 4 })]),
-  big: ({ both }, role) => both('leg', role, side => [ball([11 * side, -4, 8.2], [15, 16, 15]), ball([13 * side, -11, 5.4], [16, 19, 10], { blend: 4 })]),
+  leg: ({ both }, role) => both('leg', role, side => [ball([11.5 * side, -3, 8], [16, 17, 15]), ball([13 * side, -10, 4.9], [15, 17, 9.6], { blend: 4 }), ...digits(side, 13, -17.2, 3.6, 4.5, [5.6, 6, 6.2])]),
+  big: ({ both }, role) => both('leg', role, side => [ball([11.5 * side, -3, 8], [17, 17, 15.4]), ball([14 * side, -11, 5.2], [17, 21, 10.4], { blend: 4 }), ...digits(side, 14, -20.2, 3.8, 5, [6.2, 6.4, 6.6])]),
   bird: ({ both }, role) => both('leg', role, side => [ball([8.5 * side, -11, 2.6], [12, 15, 5.2]), ball([12.5 * side, -14.5, 2.4], [6, 9, 4.6], { blend: 2 }), ball([5 * side, -14.5, 2.4], [6, 9, 4.6], { blend: 2 })], { detail: 0.5 }),
 }
 
 export const addEars = (kit, kind, { role = 'main', inner = 'light', x, z, size = 1 } = {}) => {
-  const scale = size * kit.between(0.95, 1.06)
+  const scale = size * kit.between(0.94, 1.25)
   EARS[kind](kit, { role, inner, x, z, scale })
 }
 

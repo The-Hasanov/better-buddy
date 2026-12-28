@@ -3,10 +3,15 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
+import { createSimplifier, weld } from './simplify.mjs'
+import { coatPaletteOf } from './templates/index.mjs'
+
 const UNIT = 1000
 const MAX_JSON_CHARACTERS = 80_000
-const GRID_STEPS = [44, 38, 32, 27, 22, 18]
-const FINE_JOINTS = /^(eye|head_nostril|head_mouth)/
+const TRIANGLE_LIMITS = [6400, 6300, 6200, 6100, 6000, 5600, 5000, 4000]
+const FACE_PARTS = /^(eye|head_(nose|nostril|mouth|blush))/
+const EYE_DETAILS = /^eye_.*_(iris|shine)$/
+const weightOf = name => (EYE_DETAILS.test(name) ? 60 : FACE_PARTS.test(name) ? 12 : 1)
 const LIGHT_FACE = /^head_(snout|face|muzzle|bill|beak)/
 const STYLE = JSON.parse(readFileSync(new URL('style.json', import.meta.url), 'utf8'))
 const REQUIRED = ['body', 'head', 'eye_left', 'eye_right']
@@ -41,33 +46,6 @@ const boundsOf = points =>
 const meanOf = points => [0, 1, 2].map(axis => points.reduce((sum, point) => sum + point[axis], 0) / points.length)
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
-const simplify = (corners, cellSize) => {
-  const cells = new Map()
-  const cellOf = point => {
-    const key = point.map(value => Math.floor(value / cellSize)).join()
-    const cell = cells.get(key) ?? { index: cells.size, points: [] }
-    cell.points.push(point)
-    cells.set(key, cell)
-
-    return cell.index
-  }
-  const indices = corners.map(cellOf)
-  const seen = new Set()
-  const triangles = []
-
-  for (let at = 0; at < indices.length; at += 3) {
-    const [a, b, c] = indices.slice(at, at + 3)
-    const key = [a, b, c].sort((x, y) => x - y).join()
-
-    if (a !== b && b !== c && a !== c && !seen.has(key)) {
-      seen.add(key)
-      triangles.push(a, b, c)
-    }
-  }
-
-  return { vertices: [...cells.values()].map(cell => meanOf(cell.points)), triangles }
-}
-
 const jointPivot = (name, parts) => {
   const own = parts.find(part => part.name === name)
   const parentName = PARENT[name.split('_')[0]]
@@ -87,12 +65,13 @@ const jointNameOf = name => name.match(/^(eye|ear|wing|arm|leg)_(left|right)/)?.
 
 const packNumbers = values => Buffer.from(Int16Array.from(values).buffer).toString('base64')
 
-const pack = (parts, steps) =>
-  parts.map(({ name, color, corners, pivot }) => {
-    const { vertices, triangles } = simplify(corners, 1 / (FINE_JOINTS.test(name) ? steps * 2 : steps))
-    const round = point => point.map(value => Math.round(value * UNIT))
+const round = point => point.map(value => Math.round(value * UNIT))
 
-    return { name, color, pivot: round(pivot), vertices: packNumbers(vertices.flatMap(round)), triangles: packNumbers(triangles), count: triangles.length / 3 }
+const pack = (parts, meshes) =>
+  meshes.map(({ vertices, triangles }, at) => {
+    const { name, color, pivot } = parts[at]
+
+    return { name, color, pivot: round(pivot), vertices: packNumbers(vertices.flatMap(round)), triangles: packNumbers(triangles) }
   })
 
 const [source, target = join(homedir(), '.claude/better-buddy/egg/model.json')] = process.argv.slice(2)
@@ -115,9 +94,12 @@ const sizeOf = ([from, to]) => to.map((value, axis) => value - from[axis])
 const joinBounds = bounds => boundsOf(bounds.flat())
 const percent = value => `${Math.round(value * 100)}%`
 
-const findStyleFaults = (parts, element) => {
-  const palette = STYLE.palettes[element]
-  if (!palette) return []
+const findStyleFaults = (parts, identity) => {
+  const markPalette = STYLE.palettes[identity?.element]
+  if (!markPalette) return []
+
+  const { element } = identity
+  const palette = coatPaletteOf(identity, STYLE)
 
   const { limits, shared } = STYLE
   const bounds = new Map(parts.map(({ name, corners }) => [name, boundsOf(corners)]))
@@ -128,14 +110,14 @@ const findStyleFaults = (parts, element) => {
   const floor = joinBounds([...bounds.values()])[0][2]
   const standing = headHigh[2] - floor
   const riseOf = pattern => Math.max(0, ...pick(pattern).map(([, to]) => (to[2] - headHigh[2]) / headHeight))
-  const allowed = [...palette.main, palette.second, palette.accent, palette.light, ...Object.values(shared)]
+  const allowed = [...palette.main, ...palette.soft, palette.second, palette.accent, palette.light, markPalette.second, markPalette.accent, ...Object.values(shared), ...STYLE.irises]
   const main = colorOf.get('body')
   const faults = []
   const check = (isRight, fault) => {
     if (!isRight) faults.push(fault)
   }
 
-  for (const [name, color] of colorOf) check(allowed.includes(color), `${name} has the color ${color}. The ${element} palette permits only ${allowed.join(', ')}`)
+  for (const [name, color] of colorOf) check(allowed.includes(color), `${name} has the color ${color}. The palette permits only ${allowed.join(', ')}`)
   check(palette.main.includes(main), `body must have a main color: ${palette.main.join(' or ')}`)
   check(colorOf.get('head') === main, `head must have the same color as the body, ${main}`)
   check(pick(LIGHT_FACE).length > 0, 'the face needs a light patch: add head_snout, head_face, head_muzzle, head_bill or head_beak')
@@ -171,15 +153,15 @@ const findStyleFaults = (parts, element) => {
   return faults
 }
 
-const readElement = folder => {
+const readIdentity = folder => {
   const file = join(folder, 'identity.json')
 
-  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')).element
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'))
 
   console.error(`better-buddy: ${file} does not exist, so the house style is not checked`)
 }
 
-const faults = findStyleFaults(loaded, readElement(dirname(target)))
+const faults = findStyleFaults(loaded, readIdentity(dirname(target)))
 if (faults.length > 0) fail(`the design breaks the house style. Correct it and export it again:\n- ${faults.join('\n- ')}`)
 
 const [low, high] = boundsOf(loaded.flatMap(part => boundsOf(part.corners)))
@@ -189,16 +171,21 @@ const scaled = loaded.map(part => ({ ...part, corners: part.corners.map(point =>
 const posed = scaled.map(part => ({ ...part, pivot: jointPivot(jointNameOf(part.name), scaled) }))
 
 const id = String(Date.now())
-const models = GRID_STEPS.map(steps => ({ version: 1, id, unit: UNIT, parts: pack(posed, steps) }))
-const model = models.find(candidate => JSON.stringify(candidate).length <= MAX_JSON_CHARACTERS)
-if (!model) fail('the model has too much detail: remove small parts')
+const simplify = createSimplifier(posed.map(({ name, corners }) => ({ mesh: weld(corners), weight: weightOf(name) })))
 
-const counted = model.parts.map(({ count }) => ({ count }))
-for (const part of model.parts) delete part.count
+const packWithinLimit = () => {
+  for (const limit of TRIANGLE_LIMITS) {
+    const meshes = simplify(limit)
+    const model = { version: 1, id, unit: UNIT, parts: pack(posed, meshes) }
+    if (JSON.stringify(model).length <= MAX_JSON_CHARACTERS) return { model, triangles: meshes.reduce((sum, mesh) => sum + mesh.triangles.length / 3, 0) }
+  }
+
+  return fail('the model has too much detail: remove small parts')
+}
+const { model, triangles } = packWithinLimit()
 
 mkdirSync(dirname(target), { recursive: true })
 writeFileSync(`${target}.new`, JSON.stringify(model))
 renameSync(`${target}.new`, target)
 
-const triangles = counted.reduce((sum, part) => sum + part.count, 0)
 console.log(`better-buddy: ${model.parts.length} parts, ${triangles} triangles, ${JSON.stringify(model).length} characters -> ${target}`)

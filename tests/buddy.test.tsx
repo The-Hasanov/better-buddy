@@ -5,7 +5,7 @@ import type { TestBody } from 'claude-code/testing'
 import type { Act, Identity, Kind, Rarity } from '../types'
 import { ACT_TICKS, glyphsOf, liveOneTick, newborn, placeParts, startAct, ticksPerDrawing } from '../hooks/behavior'
 import { hatchScene } from '../hooks/hatching'
-import { buildCrackingEgg, isPackedModel, unpackModel } from '../hooks/mesh'
+import { blob, buildCrackingEgg, isPackedModel, unpackModel } from '../hooks/mesh'
 import { shineOf, sparksAround } from '../hooks/rarity'
 import type { Situation } from '../hooks/behavior'
 import { ASH_TICKS, burnAway, scatterAshes } from '../hooks/ashes'
@@ -23,6 +23,8 @@ import { ELEMENTS } from '../hooks/elements'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
 import { placeWithSmoke } from '../hooks/smoke'
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
+import { createSimplifier, weld } from '../scripts/simplify.mjs'
+import type { SimpleMesh } from '../scripts/simplify.mjs'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { buildCar, CARS } from '../hooks/car'
 import { buildImp, buildMuse } from '../hooks/characters'
@@ -1356,8 +1358,9 @@ test('only the eggs and the bodies of rare and legendary buddies shine', () => {
   expect(sparksAround(shineOf('legendary'), 5).length > sparksAround(shineOf('rare'), 5).length).toBe(true)
 })
 
-const PALETTE = { main: ['#111111', '#222222'], second: '#333333', accent: '#444444', light: '#555555' }
-const TEST_STYLE = { palettes: Object.fromEntries(ELEMENT_NAMES.map(element => [element, PALETTE])), shared: { eye: '#666666', shine: '#777777', blush: '#888888' } }
+const PALETTE = { main: ['#111111', '#222222'], soft: ['#121212', '#232323'], second: '#333333', accent: '#444444', light: '#555555' }
+const NATURAL = { main: ['#991111', '#992222'], soft: ['#991212', '#992323'], second: '#993333', accent: '#994444', light: '#995555' }
+const TEST_STYLE = { legendaryGold: '#777700', naturalPalettes: Object.fromEntries(SPECIES_NAMES.map(species => [species, NATURAL])), palettes: Object.fromEntries(ELEMENT_NAMES.map(element => [element, PALETTE])), shared: { eye: '#666666', shine: '#777777', blush: '#888888' }, irises: ['#676767', '#686868'] }
 
 test('each animal has a template that works with each element', () => {
   expect(SPECIES.map(([name]) => name).toSorted()).toEqual(SPECIES_NAMES.toSorted())
@@ -1373,6 +1376,46 @@ test('each animal has a template that works with each element', () => {
     }
   }
   expect(designBuddy({ id: '1', species: 'chair', element: 'fire' }, TEST_STYLE)).toBe(null)
+})
+
+test('a simplified body stays closed and round, and hidden parts use few triangles', () => {
+  const cornersOf = (radius: number) => {
+    const { positions, triangles } = unpackModel({ version: 1, id: 'ball', unit: 1000, parts: [blob('body', '#ffffff', [0, 0, 0], [radius, radius, radius])] })[0]!
+
+    return [...triangles].map(index => [...positions.slice(index * 3, index * 3 + 3)])
+  }
+  const [large, small] = [cornersOf(0.5), cornersOf(0.3)].map(corners => ({ mesh: weld(corners), weight: 1 }))
+  const [outside, hidden] = createSimplifier([large!, small!])(400) as [SimpleMesh, SimpleMesh]
+  const edges = new Map<string, number>()
+  outside.triangles.forEach((from, at) => {
+    const to = outside.triangles[at % 3 === 2 ? at - 2 : at + 1]!
+    const key = [from, to].toSorted((a, b) => a - b).join()
+    edges.set(key, (edges.get(key) ?? 0) + 1)
+  })
+
+  expect((outside.triangles.length + hidden.triangles.length) / 3 <= 400).toBe(true)
+  expect([...edges.values()].every(uses => uses === 2)).toBe(true)
+  expect(outside.vertices.every(point => Math.abs(Math.hypot(...point) - 0.5) < 0.03)).toBe(true)
+  expect(hidden.triangles.length < outside.triangles.length / 2).toBe(true)
+})
+
+test('the rarity sets the colors of an animal, and the mark always shows the element', () => {
+  const colorsOf = (species: string, rarity: Rarity) => {
+    const parts = designBuddy({ id: 'a1b2c3d4', species, element: 'fire', rarity }, TEST_STYLE)!
+
+    return { body: parts.find(({ name }) => name === 'body')!.color, all: parts.map(({ color }) => color), mark: parts.find(({ name }) => name.endsWith('_mark'))!.color }
+  }
+
+  for (const species of [...SPECIES_NAMES, 'moon cat']) {
+    expect(NATURAL.main.includes(colorsOf(species, 'common').body)).toBe(true)
+    expect(NATURAL.main.includes(colorsOf(species, 'uncommon').body)).toBe(true)
+    expect(PALETTE.main.includes(colorsOf(species, 'rare').body)).toBe(true)
+    expect(PALETTE.main.includes(colorsOf(species, 'legendary').body)).toBe(true)
+    expect(colorsOf(species, 'common').mark).toBe(PALETTE.accent)
+  }
+  expect(colorsOf('fox kit', 'common').all.includes(NATURAL.second)).toBe(true)
+  expect(colorsOf('fox kit', 'uncommon').all.includes(PALETTE.second)).toBe(true)
+  expect(colorsOf('fox kit', 'legendary').all.includes(TEST_STYLE.legendaryGold)).toBe(true)
 })
 
 test('two buddies of one species are not equal, and one buddy is always the same', () => {
@@ -1577,7 +1620,7 @@ test('a line from the model is short and clean', () => {
 const LARGEST_MESSAGE = 95_000
 
 test('each car style has a body, eyes, pupils and four wheels that turn only while it drives', () => {
-  expect(CARS.map(([style]) => style)).toEqual(['SUV', 'sedan', 'muscle car', 'sports car', 'Formula 1 car'])
+  expect(CARS.map(([style]) => style)).toEqual(['SUV', 'sedan', 'muscle car', 'sports car', 'Formula 1 car', 'retro car', 'cyber car', 'forklift'])
   for (const [species] of CARS) {
     const model = buildCar({ id: 'car', species, paint: 'blue' })
     const parts = unpackModel(model)
@@ -1633,7 +1676,7 @@ test('the keys change the color and the style of a car, and the files keep them'
   expect(files['model.json']).toBe(JSON.stringify(buildCar(saved())))
   expect(await pane.find({ type: 'Text', text: /new look: orange sedan/ })).toBeDefined()
 
-  for (let press = 0; press < 4; press += 1) {
+  for (let press = 1; press < CARS.length; press += 1) {
     await pane.key({ key: 't', in: 'pad' })
     await settle(clock)
   }

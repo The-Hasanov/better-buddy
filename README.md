@@ -18,12 +18,14 @@ Then run `/better-buddy` to get your first egg. It takes some minutes, and later
 
 ## Your buddy
 
-- **Each one is different.** 45 creatures, 8 elements, 4 rarities, and its own personality.
+- **Each one is different.** 43 creatures, 8 elements, 4 rarities, and its own personality. The rarity sets the colors: natural (common), natural with element details (uncommon), element (rare), or element with gold (legendary). The eye color, the ears, the smile, the freckles and the teeth also change.
 - **It reacts.** It watches you type, is happy when a turn ends well, and sleeps when nothing happens.
 - **It talks.** Write its name in a prompt, and it answers.
 - **It has friends.** Your buddies visit each other and play together.
 
 Click your buddy to pet it. Click it four times quickly to tickle it.
+
+![The creatures of Better Buddy, in their natural colors](docs/creatures.png)
 
 ### Hide it or change its size
 
@@ -63,7 +65,7 @@ The car has eyes in its windshield and a smile on its bumper. While Claude works
 | Key | Result |
 |---|---|
 | `c` | The next color: red, orange, yellow, green, blue, purple, white or black |
-| `t` | The next style: SUV, sedan, muscle car, sports car or Formula 1 car |
+| `t` | The next style: SUV, sedan, muscle car, sports car, Formula 1 car, retro car, cyber car or forklift |
 
 ## The Muse and the Imp
 
