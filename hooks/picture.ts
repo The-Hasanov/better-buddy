@@ -9,7 +9,7 @@ export type CellPixels = { width: number; height: number }
 export type Picture = { rgba: string; width: number; height: number }
 export type Scene = { parts: readonly Part[]; place: (part: Part) => Matrix; glyphs: readonly Glyph[] }
 
-const USUAL_CELL: CellPixels = { width: 8, height: 16 }
+export const USUAL_CELL: CellPixels = { width: 8, height: 16 }
 const MOST_PIXELS = 90_000
 const FINE = 2
 const CHANNELS = 4

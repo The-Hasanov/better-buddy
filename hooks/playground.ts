@@ -3,11 +3,15 @@ import { eggLife, newborn } from './behavior'
 import { toBase64 } from './export'
 import { buildEgg, unpackModel } from './mesh'
 import type { Part } from './mesh'
-import { areasOf, findAt, halfWidthOf, renderPark, spotAt, treePointAt } from './park'
+import { canWrite } from './letters'
+import { areasOf, findAt, halfWidthOf, pictureOfPark, renderPark, spotAt, treePointAt } from './park'
 import type { Cast, Tag } from './park'
 import { cuePlayer, isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, welcomeGuests } from './play'
 import type { PlayNews, World } from './play'
-import type { Size } from './render'
+import { USUAL_CELL } from './picture'
+import type { CellPixels } from './picture'
+import { encodePng } from './png'
+import type { Fineness, Size } from './render'
 
 export type Playground = {
   area: Size
@@ -22,6 +26,8 @@ export type Click = { kind: 'select' | 'pet' | 'tickle' | 'choose'; id: string }
 
 const TICKLE_CLICKS = 4
 const TICKLE_TICKS = 25
+const PIXELS_PER_COLUMN = 6
+const WIDEST_PICTURE = 255
 
 const bodies = new Map<string, readonly Part[]>()
 const shownModels = new Map<string, PackedModel>()
@@ -68,6 +74,17 @@ export const paintPlayground = (playground: Playground) => {
   world = gather(playground)
 
   return toBase64(new Uint8Array(renderPark(castOf(world, playground), playground.area).buffer as ArrayBuffer))
+}
+
+const finenessFor = ({ width, height }: CellPixels): Fineness => ({ x: PIXELS_PER_COLUMN, y: Math.floor((PIXELS_PER_COLUMN * height) / width) })
+
+export const canPicture = ({ guests, area }: Playground) => area.columns <= WIDEST_PICTURE && guests.every(({ label }) => canWrite(label))
+
+export const picturePlayground = (playground: Playground, cell: CellPixels = USUAL_CELL) => {
+  world = gather(playground)
+  const { samples, width } = pictureOfPark(castOf(world, playground), playground.area, finenessFor(cell))
+
+  return { png: toBase64(encodePng(samples, width)) }
 }
 
 export const playOnce = (playground: Playground, isMotionReduced: boolean): readonly PlayNews[] => {

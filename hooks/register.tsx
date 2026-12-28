@@ -10,7 +10,7 @@ import { BLANK_PICTURE, paintPicture } from './picture'
 import type { Picture } from './picture'
 import { bodyPartsOf, sceneOf } from './scene'
 import { tileParts } from './tiles'
-import { clickPlayground, eggPartsOf, paintPlayground, playOnce, startGoodbye, throwToSelected } from './playground'
+import { canPicture, clickPlayground, eggPartsOf, paintPlayground, picturePlayground, playOnce, startGoodbye, throwToSelected } from './playground'
 import type { Playground } from './playground'
 import type { PlayNews } from './play'
 import { FRAME_MS, newborn, placeParts, startAct, TICKS_PER_DRAWING_AWAY, ticksIn } from './behavior'
@@ -30,6 +30,7 @@ const COMMAND = 'better-buddy'
 const PANE = 'better-buddy'
 const PAD = 'pad'
 const PARK = 'park'
+const PARK_PICTURE = 'park-picture'
 const NAME_FIELD = 'name'
 const EGG_ID = 'egg'
 const GIFT_ID = 'gift'
@@ -551,6 +552,24 @@ const playNextFrame = async ($: EngineInterface) => {
   })
 }
 
+const isParkPictured = async ($: EngineInterface, park: Playground) => canPicture(park) && (await read($, picturesAtom)) === true
+
+const pictureOfPlayground = async ($: EngineInterface, park: Playground) => {
+  const { value: cell } = await $.state.get({ plugin: 'engine', key: 'cellPixels' })
+
+  return picturePlayground(park, cell)
+}
+
+const showPark = async ($: EngineInterface, park: Playground) => {
+  if (!(await isParkPictured($, park))) {
+    await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(park), ...park.area })
+    return
+  }
+
+  const { deny } = await $.ui.blit({ requestId: PANE, key: PARK_PICTURE, source: await pictureOfPlayground($, park), ...park.area })
+  if (deny?.includes(TEXT_IN_PLACE_OF_PICTURE)) await update($, picturesAtom, () => false)
+}
+
 const drawFrameAfterRest = async ($: EngineInterface, park: Playground) => {
   const startedAt = await $.clock.now()
   if (startedAt < nextFrameAt) return
@@ -564,7 +583,7 @@ const drawFrameAfterRest = async ($: EngineInterface, park: Playground) => {
   if (undrawnTicks < (viewer.isAway ? TICKS_PER_DRAWING_AWAY : 1)) return
 
   undrawnTicks = 0
-  await $.ui.blit({ requestId: PANE, key: PARK, cells: paintPlayground(park), ...park.area })
+  await showPark($, park)
   const finishedAt = await $.clock.now()
   const pictureMs = finishedAt - startedAt
   nextFrameAt = finishedAt + pictureMs * REST_PER_WORK
@@ -1434,7 +1453,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
 
-    const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Client, Image, Input, Text } = $.ui.resolve(e)
     const Raster = e.surface === 'terminal' ? $.ui.resolve(e).Raster : null
     const stage = await read($, stageAtom)
     if (!stage) return <Text dimColor>{`Run /${COMMAND} to see your buddies.`}</Text>
@@ -1514,6 +1533,7 @@ export const register: Register = (on, options) => {
       cue: await read($, cueAtom),
     }
     playground = Raster ? park : null
+    const parkPicture = Raster && (await isParkPictured($, park)) ? await pictureOfPlayground($, park) : null
     const isSlow = await read($, slowAtom)
     const portraitSize = Raster && pickSize(PORTRAIT_ROWS, area.rows - LONGEST_CARD_ROWS, CARD_COLUMNS - CARD_PADDING)
 
@@ -1522,7 +1542,11 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row">
           {Raster ? (
             <Box width={area.columns} height={area.rows}>
-              <Raster key={PARK} columns={area.columns} rows={area.rows} cells={paintPlayground(park)} />
+              {parkPicture ? (
+                <Image key={PARK_PICTURE} source={parkPicture} columns={area.columns} rows={area.rows} alt=" " />
+              ) : (
+                <Raster key={PARK} columns={area.columns} rows={area.rows} cells={paintPlayground(park)} />
+              )}
               <Box position="absolute" top={0} left={0}>
                 <Client key={PAD} module="./pad.tsx" props={area} width={area.columns} height={area.rows} autoFocus />
               </Box>

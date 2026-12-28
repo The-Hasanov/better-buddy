@@ -14,6 +14,8 @@ import { buildGlb, buildStl } from '../hooks/export'
 import { ELEMENT_NAMES } from '../hooks/elements'
 import { limitColors } from '../hooks/palette'
 import { spotAt } from '../hooks/park'
+import { canWrite } from '../hooks/letters'
+import { encodePng } from '../hooks/png'
 import { paintPicture } from '../hooks/picture'
 import { hasSign } from '../hooks/signs'
 import { MOST_TILES, tileParts } from '../hooks/tiles'
@@ -68,7 +70,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const toasts: string[] = []
   const opened: { id: string; placement?: string }[] = []
   const blits: string[] = []
-  const pictures: { key: string; rgba: string }[] = []
+  const pictures: { key: string; rgba?: string; png?: string }[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
   const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, canDrawPictures: false, hatcher: { status: 'running', taskStatus: 'running' } }
@@ -132,7 +134,7 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
     return { value: { isPlaced: true } } as never
   })
   on('ui.blit', async (_, e) => {
-    const { cells, source, key } = e as { cells?: string; source?: { rgba: string }; key: string }
+    const { cells, source, key } = e as { cells?: string; source?: { rgba?: string; png?: string }; key: string }
     if (source) {
       pictures.push({ key, ...source })
       return { value: terminal.canDrawPictures ? {} : { deny: 'the Image draws its alt here' } } as never
@@ -1076,12 +1078,13 @@ test('the desktop app draws the buddy with colored boxes, beside the prompt and 
 const buildCrackingEggParts = (element: Identity['element'] | null) => unpackModel(buildCrackingEgg(element ?? null))
 const DESKTOP_BAND = { ...BAND, surface: 'desktop' } as unknown as typeof CELL
 type Clock = Parameters<typeof settle>[0]
-type Drawn = { find: (query: { type: 'Image' }) => Promise<unknown> }
+type Drawn = { findAll: (query: { type: 'Image' }) => Promise<unknown[]> }
 const findPictures = async (clock: Clock) => {
   await clock.advance(PROBE_MS)
   await settle(clock)
 }
-const sourceIn = async (ui: Drawn) => ((await ui.find({ type: 'Image' })) as { props: { source: { rgba: string; width: number } } } | undefined)?.props.source
+const parkIn = async (pane: { findAll: (query: { type: 'Image' }) => Promise<unknown[]> }) => ((await pane.findAll({ type: 'Image' })) as { props: { source: { png?: string } } }[]).find(({ props }) => props.source.png)
+const sourceIn = async (ui: Drawn) => ((await ui.findAll({ type: 'Image' })) as { props: { source: { rgba: string; width: number } } }[]).find(({ props }) => props.source.rgba)?.props.source
 
 test('with pictures, an egg that grows shows beside the prompt', async ($, on) => {
   const { clock, terminal } = setUp(on, { 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }) })
@@ -1159,6 +1162,42 @@ test('with pictures, a ready egg stays closed on the first picture', async ($, o
 
   expect(source.rgba).toBe(paintPicture(closed, { columns, rows }).rgba)
   await pane.unmount()
+})
+
+test('with pictures, the playground moves in real pixels, and a name that the pixel font does not have keeps the blocks', async ($, on) => {
+  const { clock, terminal, pictures, blits } = setUp(on, withPip())
+  terminal.canDrawPictures = true
+  await $.session.start(begin)
+  await settle(clock)
+  const cell = await $.ui.mount(CELL)
+  await findPictures(clock)
+  await cell.unmount()
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  const pane = await $.ui.mount(PANE)
+  await clock.advance(1_000)
+  const frames = pictures.filter(({ key }) => key === 'park-picture')
+  expect(await parkIn(pane)).toBeDefined()
+  expect(new Set(frames.map(({ png }) => png)).size > 2).toBe(true)
+  expect(blits.length).toBe(0)
+
+  await pane.key({ key: 'r', in: 'pad' })
+  await settle(clock)
+  await pane.input({ key: 'name', text: 'Мочи' })
+  await settle(clock)
+  await clock.advance(1_000)
+  expect(await parkIn(pane)).toBeUndefined()
+  expect(blits.length > 2).toBe(true)
+  await pane.unmount()
+})
+
+test('the pixel font has the usual letters, and a PNG has the correct size and checksums', () => {
+  for (const text of ['ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz', "0123456789 '-!?.,+", '♥ Çiçək ▼', '+ New egg']) expect(canWrite(text)).toBe(true)
+  expect(canWrite('Мочи')).toBe(false)
+  const png = encodePng(new Int32Array(24).fill(0x102030), 6)
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
+  expect([png[19], png[23]]).toEqual([6, 4])
+  expect([...png.subarray(-4)]).toEqual([0xae, 0x42, 0x60, 0x82])
 })
 
 test('on the desktop, a ready egg shows and its button opens it', async ($, on) => {
@@ -1250,7 +1289,7 @@ test('a shaken apple falls, exactly one buddy eats it, and it grows again', () =
 })
 
 test('a buddy that leaves becomes ash from the edge inward, until nothing is left', () => {
-  const picture = { columns: 6, rows: 6, samples: new Int32Array(24 * 48).map((_, at) => (at % 24 > 1 && at % 24 < 22 && at >= 24 * 4 && at < 24 * 44 ? 0x2fc9a8 : EMPTY)) }
+  const picture = { columns: 6, rows: 6, fine: SAMPLES, samples: new Int32Array(24 * 48).map((_, at) => (at % 24 > 1 && at % 24 < 22 && at >= 24 * 4 && at < 24 * 44 ? 0x2fc9a8 : EMPTY)) }
   const solidAt = (tick: number) => burnAway(picture, tick).filter(paint => paint !== EMPTY).length
   const flakesAt = (tick: number) => {
     let flakes = 0

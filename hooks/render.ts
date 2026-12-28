@@ -7,10 +7,11 @@ export type Glyph = { text: string; color: string; x: number; y: number; isBehin
 export type View = Size & { rowsPerUnit: number; floorRows: number }
 export type Cell = { text: string; ink: number; paper: number }
 type BlockMatch = { text: string; mask: number; isInverted: boolean }
-export type Lens = { width: number; height: number; scale: number; floor: number }
+export type Fineness = { x: number; y: number }
+export type Lens = { width: number; height: number; scale: number; floor: number; stretch?: number }
 
 export const EMPTY = -1
-export const SAMPLES = { x: 4, y: 8 }
+export const SAMPLES: Fineness = { x: 4, y: 8 }
 const SAMPLES_PER_CELL = SAMPLES.x * SAMPLES.y
 export const VIEW_HEIGHT = 1.24
 export const VIEW_FLOOR = 0.07
@@ -82,7 +83,7 @@ const matchBlock = (mask: number, canInvert: boolean): BlockMatch => {
 const toByte = (value: number) => (value <= 0 ? 0 : value >= 255 ? 255 : Math.round(value))
 export const packColor = (red: number, green: number, blue: number) => (toByte(red) << 16) | (toByte(green) << 8) | toByte(blue)
 
-const placeVertices = ({ positions, normals }: Part, matrix: Matrix, { width, height, scale, floor }: Lens) => {
+const placeVertices = ({ positions, normals }: Part, matrix: Matrix, { width, height, scale, floor, stretch = 1 }: Lens) => {
   const placed = new Float32Array((positions.length / 3) * 4)
   const pitchCos = Math.cos(CAMERA_PITCH)
   const pitchSin = Math.sin(CAMERA_PITCH)
@@ -106,7 +107,7 @@ const placeVertices = ({ positions, normals }: Part, matrix: Matrix, { width, he
     const zoom = (CAMERA_DISTANCE / (CAMERA_DISTANCE + depth)) * scale
     const length = Math.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ) || 1
 
-    placed[to] = width / 2 + x * zoom
+    placed[to] = width / 2 + x * zoom * stretch
     placed[to + 1] = height - floor - (z * pitchCos + y * pitchSin) * zoom
     placed[to + 2] = depth
     placed[to + 3] = (normalX * lightX + normalY * lightY + normalZ * lightZ) / length
@@ -290,8 +291,8 @@ export const drawParts = (parts: readonly Part[], place: (part: Part) => Matrix,
   return paintCanvas(canvas, parts, lightSteps)
 }
 
-export const sampleParts = (parts: readonly Part[], place: (part: Part) => Matrix, { columns, rows, rowsPerUnit, floorRows }: View): Int32Array =>
-  drawParts(parts, place, { width: columns * SAMPLES.x, height: rows * SAMPLES.y, scale: rowsPerUnit * SAMPLES.y, floor: floorRows * SAMPLES.y })
+export const sampleParts = (parts: readonly Part[], place: (part: Part) => Matrix, { columns, rows, rowsPerUnit, floorRows }: View, fine = SAMPLES): Int32Array =>
+  drawParts(parts, place, { width: columns * fine.x, height: rows * fine.y, scale: rowsPerUnit * fine.y, floor: floorRows * fine.y, stretch: (fine.x * 2) / fine.y })
 
 export const renderParts = (parts: readonly Part[], place: (part: Part) => Matrix, glyphs: readonly Glyph[], { columns, rows }: Size): Run[][] => {
   const rowsPerUnit = rows / VIEW_HEIGHT

@@ -72,7 +72,7 @@ Two creatures in the eggs are not animals. The Muse is a hacker with headphones 
 ## Requirements
 
 - Claude Code 2.1.355 or later, in a terminal, in fullscreen mode (`/tui fullscreen`)
-- For the best picture, use kitty, Ghostty or iTerm2 3.5 or later: the buddy then has real pixels. Other terminals show it with block characters.
+- For the best picture, use kitty, Ghostty or iTerm2 3.5 or later: the buddy and the playground then have real pixels. Other terminals show them with block characters.
 - The Claude desktop app shows the buddy with small colored boxes. This is new, and it is not tested in the real app.
 - A plan with [Claude 3D Builds](https://claude.com/blog/claude-3d-builds) (Pro, Max or Ultra). Eggs and talks use your plan limits.
 - Node.js 22 or later.
