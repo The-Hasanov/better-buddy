@@ -9,24 +9,6 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const normalOf = (a, b, c) => cross(subtract(b, a), subtract(c, a))
 
-export const weld = corners => {
-  const known = new Map()
-  const vertices = []
-  const indices = corners.map(point => {
-    const key = point.join()
-    if (!known.has(key)) known.set(key, vertices.push(point) - 1)
-
-    return known.get(key)
-  })
-  const triangles = []
-  for (let at = 0; at < indices.length; at += 3) {
-    const [a, b, c] = indices.slice(at, at + 3)
-    if (a !== b && b !== c && a !== c) triangles.push([a, b, c])
-  }
-
-  return { vertices, triangles }
-}
-
 const createInsideTest = ({ vertices, triangles }) => {
   const low = [0, 1, 2].map(axis => vertices.reduce((least, point) => Math.min(least, point[axis]), Infinity))
   const high = [0, 1, 2].map(axis => vertices.reduce((most, point) => Math.max(most, point[axis]), -Infinity))

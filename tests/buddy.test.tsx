@@ -23,8 +23,8 @@ import { ELEMENTS } from '../hooks/elements'
 import { isAwakeOnLawn, openPlayground, playOneTick, sendToVoid, shakeAppleNear, throwBall, VANISH_TICKS, welcomeGuests } from '../hooks/play'
 import { placeWithSmoke } from '../hooks/smoke'
 import { cleanName, pickFreeName, rollIdentity, SPECIES } from '../hooks/roll'
-import { createSimplifier, weld } from '../scripts/simplify.mjs'
-import type { SimpleMesh } from '../scripts/simplify.mjs'
+import { createSimplifier } from '../scripts/simplify.mjs'
+import type { SimpleMesh, SourceMesh } from '../scripts/simplify.mjs'
 import { designBuddy, SPECIES_NAMES } from '../scripts/templates/index.mjs'
 import { buildCar, CARS } from '../hooks/car'
 import { buildImp, buildMuse } from '../hooks/characters'
@@ -68,14 +68,14 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   const clock = mock.clock(on)
   const asked: string[] = []
   const submitted: string[] = []
-  const spawned: string[] = []
+  const builds: string[] = []
   const toasts: string[] = []
   const opened: { id: string; placement?: string }[] = []
   const blits: string[] = []
   const pictures: { key: string; rgba?: string; png?: string }[] = []
   const stored = new Map<string, unknown>()
   const disk = { isLocked: false, eggKind: 'creature' as Kind, beforeRead: Promise.resolve(), onForget: () => {} }
-  const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, canDrawPictures: false, hatcher: { status: 'running', taskStatus: 'running' } }
+  const terminal = { sessionId: 'session-1', blitMs: 0, wakes: 0, canDrawPictures: false, builder: { exitCode: 0, stderr: '', isMissing: false } }
   on('store.get', (_, e) => {
     if (e.key === 'isHidden') terminal.wakes += 1
     return { value: stored.get(e.key) } as never
@@ -147,17 +147,20 @@ const setUp = (on: On, files: Record<string, string>, reply = 'Nice commit!') =>
   })
   on('ui.focus', { plugin: '*' }, () => ({ value: {} }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
-  on('agent.list', () => ({ value: spawned.map(type => ({ type, ...terminal.hatcher })) }) as never)
-  on('agent.spawn', (_, e) => {
-    spawned.push((e as unknown as { subagent_type: string }).subagent_type)
-    return { model: 'test', agentId: 'hatcher-1' }
+  on('process.run', (_, e) => {
+    const [program, script, folder] = (e as unknown as { argv: string[] }).argv
+    if (terminal.builder.isMissing) return { deny: 'node is not here' } as never
+
+    builds.push(`${program} ${script!.split('/').at(-1)} ${nameOf(folder!)}`)
+    if (terminal.builder.exitCode === 0) files['egg/model.json'] = JSON.stringify({ ...DUMPLING, id: 'hatchling' })
+    return { value: { stdout: '', isStdoutTruncated: false, isStderrTruncated: false, ...terminal.builder } } as never
   })
   on('ui.toast', (_, e) => {
     toasts.push(String((e as { text?: string }).text))
     return { value: undefined } as never
   })
 
-  return { clock, asked, submitted, spawned, toasts, opened, files, blits, pictures, stored, disk, terminal }
+  return { clock, asked, submitted, builds, toasts, opened, files, blits, pictures, stored, disk, terminal }
 }
 
 const begin = { cwd: '/', surface: 'terminal', isInteractive: true } as const
@@ -303,25 +306,25 @@ const wordsOnPlayground = async (pane: Mounted) => {
 const nameIn = (file: string | undefined) => (JSON.parse(file ?? '{}') as Identity).name
 
 test('a new egg waits beside the prompt, and the full screen shows a hatchling with a name that no other buddy has', async ($, on) => {
-  const { clock, submitted, spawned, toasts, opened, files } = setUp(on, hatched())
+  const { clock, submitted, builds, toasts, opened, files } = setUp(on, hatched())
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
   const playground = await $.ui.mount(PANE)
   expect(await wordsOnPlayground(playground)).toContain('+ New egg')
   await playground.key({ key: 'right', in: 'pad' })
   await settle(clock)
   expect(await playground.find({ type: 'Text', text: /^A new egg$/ })).toBeDefined()
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
   await playground.key({ key: 'return', in: 'pad' })
   await settle(clock)
   await playground.unmount()
   opened.length = 0
   const cell = await $.ui.mount(CELL)
 
-  expect(spawned).toEqual(['better-buddy:hatcher'])
+  expect(builds).toEqual(['node make-buddy.mjs egg/'])
   expect(submitted.length).toBe(0)
   expect(nameIn(files['identity.json'])).toBe('Mochi')
   expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
@@ -330,8 +333,9 @@ test('a new egg waits beside the prompt, and the full screen shows a hatchling w
   await settle(clock)
   expect(opened.length).toBe(0)
 
-  files['egg/model.json'] = JSON.stringify({ ...DUMPLING, id: 'hatchling' })
-  await clock.advance(2_100)
+  await clock.advance(50_000)
+  expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(0)
+  await clock.advance(12_000)
   await settle(clock)
   expect(await cell.find({ type: 'Text', text: /Mochi| egg/ })).toBeUndefined()
   expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
@@ -364,7 +368,6 @@ test('a new egg waits beside the prompt, and the full screen shows a hatchling w
   await cell.unmount()
 })
 
-const STOPPED = { status: 'killed', taskStatus: 'killed' }
 const DAMAGED = '{"version":1,'
 const eggBeside = (id: string) => ({ ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id, name: 'Nori' }) })
 const selectEgg = async (pane: { key: (press: { key: string; in: string }) => Promise<unknown> }, clock: Parameters<typeof settle>[0]) => {
@@ -387,7 +390,7 @@ test('a damaged friend file does not stop the buddy, the other friends or the co
 })
 
 test('a damaged current buddy causes no loop and no egg, and the command wakes it after the repair', async ($, on) => {
-  const { clock, files, spawned, terminal } = setUp(on, { ...hatched(), 'identity.json': DAMAGED })
+  const { clock, files, builds, terminal } = setUp(on, { ...hatched(), 'identity.json': DAMAGED })
   await $.session.start(begin)
   await settle(clock)
   const cell = await $.ui.mount(CELL)
@@ -399,7 +402,7 @@ test('a damaged current buddy causes no loop and no egg, and the command wakes i
   expect(JSON.stringify(answer)).toContain('damaged')
   expect(files['identity.json']).toBe(DAMAGED)
   expect('egg/identity.json' in files).toBe(false)
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
 
   Object.assign(files, hatched())
   await $.command.run({ command: 'better-buddy', args: '' } as never)
@@ -430,76 +433,13 @@ test('a late error of an old session does not wake the new session again', async
   await cell.unmount()
 })
 
-test('a hatcher that waits for its own work is not a stopped hatcher', async ($, on) => {
-  const { clock, spawned, toasts, terminal } = setUp(on, eggBeside('nori'))
-  const pane = await openPlaygroundPane($, clock)
-  await selectEgg(pane, clock)
-  await pane.key({ key: 'return', in: 'pad' })
-  await settle(clock)
-  terminal.hatcher = { status: 'waiting', taskStatus: 'completed' }
-  const cell = await $.ui.mount(CELL)
-  await clock.advance(6_100)
-  await settle(clock)
-
-  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
-  expect(toasts.filter(text => text.includes('The egg stopped')).length).toBe(0)
-  expect(spawned.length).toBe(1)
-  await cell.unmount()
-  await pane.unmount()
-})
-
-test('an egg whose stopped hatcher works again comes back beside the prompt', async ($, on) => {
-  const { clock, terminal } = setUp(on, eggBeside('nori'))
-  const pane = await openPlaygroundPane($, clock)
-  await selectEgg(pane, clock)
-  await pane.key({ key: 'return', in: 'pad' })
-  await settle(clock)
-  const cell = await $.ui.mount(CELL)
-  terminal.hatcher = STOPPED
-  await clock.advance(2_100)
-  await settle(clock)
-  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
-
-  terminal.hatcher = { status: 'running', taskStatus: 'running' }
-  await clock.advance(2_100)
-  await settle(clock)
-  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
-  await cell.unmount()
-  await pane.unmount()
-})
-
-test('an egg that grows in a different session gets no second hatcher, until that session stops', async ($, on) => {
-  const { clock, spawned, stored } = setUp(on, eggBeside('nori'))
-  const beat = () => stored.set('eggPulse', { eggId: 'nori', sessionId: 'session-9', at: clock.now() })
-  beat()
-  const pane = await openPlaygroundPane($, clock)
-  await selectEgg(pane, clock)
-  expect(await pane.find({ type: 'Text', text: /grows in a different session/ })).toBeDefined()
-  await pane.key({ key: 'return', in: 'pad' })
-  await settle(clock)
-  expect(spawned.length).toBe(0)
-
-  await pane.unmount()
-
-  await clock.advance(15_000)
-  await settle(clock)
-  const later = await openPlaygroundPane($, clock)
-  await selectEgg(later, clock)
-  expect(await later.find({ type: 'Text', text: /does not grow now/ })).toBeDefined()
-  await later.key({ key: 'return', in: 'pad' })
-  await settle(clock)
-  expect(spawned.length).toBe(1)
-  expect((stored.get('eggPulse') as { sessionId: string }).sessionId).toBe('session-1')
-  await later.unmount()
-})
-
 test('the command never starts an egg when a buddy is on the disk, also when the plugin did not wake', async ($, on) => {
-  const { clock, spawned, opened, files } = setUp(on, hatched())
+  const { clock, builds, opened, files } = setUp(on, hatched())
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
 
   expect('egg/identity.json' in files).toBe(false)
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
   expect(opened.length).toBe(1)
 })
 
@@ -517,66 +457,77 @@ test('the buddy comes back after /resume, whose event still has the old session'
   await cell.unmount()
 })
 
-test('when the hatcher stops, the buddy comes back beside the prompt, and Enter on the egg continues the work', async ($, on) => {
-  const { clock, spawned, toasts, terminal } = setUp(on, hatched())
+test('when the body fails, the buddy comes back beside the prompt, and Enter on the egg tries again', async ($, on) => {
+  const { clock, builds, toasts, terminal } = setUp(on, hatched())
+  terminal.builder = { exitCode: 1, stderr: 'the body has too much detail', isMissing: false }
   const pane = await openPlaygroundPane($, clock)
-  const chooseTheEgg = async () => {
-    await pane.key({ key: 'right', in: 'pad' })
-    await settle(clock)
-    await pane.key({ key: 'return', in: 'pad' })
-    await settle(clock)
-  }
-  await chooseTheEgg()
-  const cell = await $.ui.mount(CELL)
-  await clock.advance(2_100)
+  await selectEgg(pane, clock)
+  await pane.key({ key: 'return', in: 'pad' })
   await settle(clock)
-  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
-
-  terminal.hatcher = STOPPED
-  await clock.advance(2_100)
+  const cell = await $.ui.mount(CELL)
   await settle(clock)
   expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
-  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeUndefined()
-  expect(toasts.filter(text => text.includes('The egg stopped')).length).toBe(1)
-
+  expect(toasts.some(text => text.includes('the body has too much detail'))).toBe(true)
   await pane.unmount()
+
   const again = await openPlaygroundPane($, clock)
-  await again.key({ key: 'right', in: 'pad' })
-  await settle(clock)
+  await selectEgg(again, clock)
   expect(await again.find({ type: 'Text', text: /does not grow now/ })).toBeDefined()
+  terminal.builder = { exitCode: 0, stderr: '', isMissing: false }
   await again.key({ key: 'return', in: 'pad' })
   await settle(clock)
-  expect(spawned.length).toBe(2)
+  expect(builds.length).toBe(2)
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
   await again.unmount()
   await cell.unmount()
 })
 
-test('an egg of a different session does not cover the buddy, but it calls the user when it is ready', async ($, on) => {
-  const { clock, spawned, toasts, files } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'other', name: 'Nori' }) })
+test('without Node.js, the egg tells the user what to install', async ($, on) => {
+  const { clock, toasts, terminal } = setUp(on, {})
+  terminal.builder.isMissing = true
+  await $.session.start(begin)
+  await settle(clock)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  expect(toasts.some(text => text.includes('Install Node.js 22'))).toBe(true)
+})
+
+test('an egg with a creature that is not in the pool now becomes a different egg', async ($, on) => {
+  const { clock, builds, files } = setUp(on, { 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'old', species: 'kappa' }) })
+  await $.session.start(begin)
+  await settle(clock)
+  expect(builds.length).toBe(0)
+  await $.command.run({ command: 'better-buddy', args: '' } as never)
+  await settle(clock)
+  expect((JSON.parse(files['egg/identity.json']!) as Identity).species).not.toBe('kappa')
+  expect(builds.length).toBe(1)
+})
+
+test('an egg from an earlier session continues to grow, and it calls the user when it is ready', async ($, on) => {
+  const { clock, builds, toasts } = setUp(on, eggBeside('other'))
   await $.session.start(begin)
   await settle(clock)
   const cell = await $.ui.mount(CELL)
   await clock.advance(4_200)
   await settle(clock)
-  expect(await cell.find({ type: 'Text', text: /Mochi/ })).toBeDefined()
-  expect(spawned.length).toBe(0)
+  expect(await cell.find({ type: 'Text', text: / egg\.\.\./ })).toBeDefined()
+  expect(builds.length).toBe(1)
   expect(toasts.length).toBe(0)
 
-  files['egg/model.json'] = JSON.stringify(DUMPLING)
-  await clock.advance(2_100)
+  await clock.advance(60_000)
   await settle(clock)
   expect(toasts.filter(text => text.includes('Your egg is ready')).length).toBe(1)
   await cell.unmount()
 })
 
 test('with no buddy, the command gets the first egg', async ($, on) => {
-  const { clock, spawned, opened, files } = setUp(on, {})
+  const { clock, builds, opened, files } = setUp(on, {})
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
 
-  expect(spawned).toEqual(['better-buddy:hatcher'])
+  expect(builds).toEqual(['node make-buddy.mjs egg/'])
   expect(opened.length).toBe(0)
   expect('egg/identity.json' in files).toBe(true)
 })
@@ -911,12 +862,12 @@ test('a prompt or the command changes the size of a buddy', async ($, on) => {
 })
 
 test('with no buddy, a wish does not start an egg', async ($, on) => {
-  const { clock, spawned } = setUp(on, {})
+  const { clock, builds } = setUp(on, {})
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: 'hide' } as never)
   await settle(clock)
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
 })
 
 test('the export writes one GLB file and one STL file', async ($, on) => {
@@ -1142,7 +1093,7 @@ test('with pictures, a new car color changes the portrait at once', async ($, on
 })
 
 test('with pictures, a ready egg stays closed on the first picture', async ($, on) => {
-  const { clock, terminal, files } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }) })
+  const { clock, terminal, files } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori', bornAt: -60_000 }) })
   terminal.canDrawPictures = true
   await $.session.start(begin)
   await settle(clock)
@@ -1203,7 +1154,7 @@ test('the pixel font has the usual letters, and a PNG has the correct size and c
 })
 
 test('on the desktop, a ready egg shows and its button opens it', async ($, on) => {
-  const { clock, opened } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori' }), 'egg/model.json': JSON.stringify(DUMPLING) })
+  const { clock, opened } = setUp(on, { ...hatched(), 'egg/identity.json': JSON.stringify({ ...MOCHI, id: 'nori-1', name: 'Nori', bornAt: -60_000 }), 'egg/model.json': JSON.stringify(DUMPLING) })
   await $.session.start(begin)
   await settle(clock)
   await clock.advance(2_100)
@@ -1372,19 +1323,28 @@ test('each animal has a template that works with each element', () => {
       expect(['body', 'head', 'eye_left', 'eye_right'].every(name => names.includes(name))).toBe(true)
       expect(names.filter(name => /_mark$/.test(name)).length).toBe(1)
       expect(new Set(names).size).toBe(names.length)
-      expect(parts.every(({ color, shapes }) => /^#\d{6}$/.test(color) && shapes.length > 0 && !shapes.join().includes('NaN'))).toBe(true)
+      expect(parts.every(({ color, shapes }) => /^#\d{6}$/.test(color) && shapes.length > 0 && !/null|undefined/.test(JSON.stringify(shapes)))).toBe(true)
     }
   }
   expect(designBuddy({ id: '1', species: 'chair', element: 'fire' }, TEST_STYLE)).toBe(null)
 })
 
 test('a simplified body stays closed and round, and hidden parts use few triangles', () => {
-  const cornersOf = (radius: number) => {
+  const meshOf = (radius: number): SourceMesh => {
     const { positions, triangles } = unpackModel({ version: 1, id: 'ball', unit: 1000, parts: [blob('body', '#ffffff', [0, 0, 0], [radius, radius, radius])] })[0]!
+    const places = new Map<string, number>()
+    const vertices: number[][] = []
+    const corners = [...triangles].map(index => {
+      const point = [...positions.slice(index * 3, index * 3 + 3)]
+      if (!places.has(point.join())) places.set(point.join(), vertices.push(point) - 1)
 
-    return [...triangles].map(index => [...positions.slice(index * 3, index * 3 + 3)])
+      return places.get(point.join())!
+    })
+    const faces = Array.from({ length: corners.length / 3 }, (_, at) => corners.slice(at * 3, at * 3 + 3))
+
+    return { vertices, triangles: faces.filter(face => new Set(face).size === 3) }
   }
-  const [large, small] = [cornersOf(0.5), cornersOf(0.3)].map(corners => ({ mesh: weld(corners), weight: 1 }))
+  const [large, small] = [meshOf(0.5), meshOf(0.3)].map(mesh => ({ mesh, weight: 1 }))
   const [outside, hidden] = createSimplifier([large!, small!])(400) as [SimpleMesh, SimpleMesh]
   const edges = new Map<string, number>()
   outside.triangles.forEach((from, at) => {
@@ -1463,25 +1423,6 @@ test('a slow terminal gets fewer pictures, and the playground keeps its speed', 
   expect(await pane.find({ type: 'Text', text: /Catches: 1$/ })).toBeDefined()
   expect((await countPortraits()) < usualPortraits / 2).toBe(true)
   await pane.unmount()
-})
-
-const reportOf = (subagentType: string, text: string) =>
-  ({ agentId: 'hatcher-1', subagentType, provider: { plugin: 'better-buddy', tier: 'user' }, status: 'completed', text }) as never
-
-test('the hatcher report stays out of the chat, and a failure asks the user for help', async ($, on) => {
-  const { clock, toasts } = setUp(on, {})
-  on('agent.report', (_, e) => ({ text: e.text }))
-  await $.session.start(begin)
-  await settle(clock)
-  await $.command.run({ command: 'better-buddy', args: '' } as never)
-  await settle(clock)
-
-  const report = await $.agent.report(reportOf('better-buddy:hatcher', '3D Builds needs a Pro plan.'))
-  expect(report.consumed !== undefined).toBe(true)
-  expect(toasts.some(text => text.includes('3D Builds needs a Pro plan.'))).toBe(true)
-
-  const other = await $.agent.report(reportOf('Explore', 'found it'))
-  expect(other.text).toBe('found it')
 })
 
 const CALM: Situation = { isWorking: false, isTyping: false, isTalking: false, pointer: null, stats: MOCHI.stats }
@@ -1697,15 +1638,15 @@ test('an animal has no color or style button', async ($, on) => {
   await pane.unmount()
 })
 
-for (const kind of ['muse', 'imp'] as const) test(`an egg can contain the ${kind}, and it opens at once without the hatcher`, async ($, on) => {
-  const { clock, spawned, opened, disk, files } = setUp(on, {})
+for (const kind of ['muse', 'imp'] as const) test(`an egg can contain the ${kind}, and it opens at once without the builder`, async ($, on) => {
+  const { clock, builds, opened, disk, files } = setUp(on, {})
   disk.eggKind = kind
   await $.session.start(begin)
   await settle(clock)
   await $.command.run({ command: 'better-buddy', args: '' } as never)
   await settle(clock)
 
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(0)
   expect(opened.length).toBe(1)
   expect('egg/model.json' in files).toBe(true)
 })
@@ -1719,7 +1660,7 @@ test('an egg never contains a car, and a gift always does', () => {
 
 test('the gift box gives a car one time only, and it does not touch the egg that grows', async ($, on) => {
   const growingEgg = JSON.stringify({ ...rollIdentity(() => 0.2, 0), id: 'growing' })
-  const { clock, spawned, files, stored } = setUp(on, { ...hatched(), 'egg/identity.json': growingEgg })
+  const { clock, builds, files, stored } = setUp(on, { ...hatched(), 'egg/identity.json': growingEgg })
   const pane = await openPlaygroundPane($, clock)
   expect(await wordsOnPlayground(pane)).toContain('A gift!')
 
@@ -1732,7 +1673,7 @@ test('the gift box gives a car one time only, and it does not touch the egg that
   const car = JSON.parse(files['identity.json']!) as Identity
   expect(car.kind).toBe('car')
   expect(stored.get('isGiftOpened')).toBe(true)
-  expect(spawned.length).toBe(0)
+  expect(builds.length).toBe(1)
   expect(files['egg/identity.json']).toBe(growingEgg)
   expect(Object.keys(files).filter(name => name.startsWith('friends/') && name.endsWith('identity.json')).length).toBe(1)
 

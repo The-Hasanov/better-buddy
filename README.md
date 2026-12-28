@@ -14,7 +14,7 @@ Each buddy comes out of an egg. Run `/better-buddy` to open the playground, wher
 /plugin install better-buddy --marketplace The-Hasanov/better-buddy
 ```
 
-Then run `/better-buddy` to get your first egg. It takes some minutes, and later eggs take less than one minute. Click the egg when it is ready.
+Then run `/better-buddy` to get your first egg. It grows for about one minute. Click the egg when it is ready.
 
 ## Your buddy
 
@@ -76,12 +76,11 @@ Two creatures in the eggs are not animals. The Muse is a hacker with headphones 
 - Claude Code 2.1.355 or later, in a terminal, in fullscreen mode (`/tui fullscreen`)
 - For the best picture, use kitty, Ghostty or iTerm2 3.5 or later: the buddy and the playground then have real pixels. Other terminals show them with block characters.
 - The Claude desktop app shows the buddy with small colored boxes. This is new, and it is not tested in the real app.
-- A plan with [Claude 3D Builds](https://claude.com/blog/claude-3d-builds) (Pro, Max or Ultra). Eggs and talks use your plan limits.
-- Node.js 22 or later.
+- Node.js 22 or later. It makes the 3D body of each animal on your computer. Eggs use no plan limits, but talks do.
 
 The official `/buddy` pet can sit beside yours. If the terminal has room for only one, you see the official pet. To turn it off, run `/buddy` and select "no buddy".
 
-The first egg copies the 3D Builds tool (19 MB) to your computer through a temporary private artifact. Claude Code asks you before it deletes the artifact.
+Version 1.0.0 and earlier copied a tool of 19 MB to `~/.claude/better-buddy/tool`. The plugin does not use it now, so you can delete that folder.
 
 ## Privacy
 
@@ -94,4 +93,4 @@ To send nothing, turn off **Own voice** in the plugin settings. Your buddy then 
 
 ## License
 
-MIT
+MIT. The plugin contains [Manifold](https://github.com/elalish/manifold) 4.0.0, which has the Apache-2.0 license (`scripts/vendor/manifold-3d/LICENSE`).

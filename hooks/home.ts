@@ -9,6 +9,9 @@ export type Buddy = { identity: Identity; model: PackedModel }
 const BESIDE_PROMPT = ''
 const EGG = 'egg/'
 const FRIENDS = 'friends'
+const EGG_GROWTH_MS = 60_000
+const BODY_TIMEOUT_MS = 60_000
+const NO_NODE = 'it cannot start Node.js. Install Node.js 22 or later.'
 
 async function homeOf($: EngineInterface) {
   return (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? '.'
@@ -61,7 +64,21 @@ export async function readCurrentBuddy($: EngineInterface) {
 }
 
 export async function readReadyEgg($: EngineInterface) {
-  return readBuddy($, EGG)
+  const egg = await readBuddy($, EGG)
+  if (!egg) return null
+
+  const { kind = 'creature', bornAt } = egg.identity
+  const isGrown = kind !== 'creature' || (await $.clock.now()) - bornAt >= EGG_GROWTH_MS
+
+  return isGrown ? egg : null
+}
+
+export async function makeEggBody($: EngineInterface): Promise<string | null> {
+  const script = `${$.plugin.root}/scripts/make-buddy.mjs`
+  const work = await $.process.run(['node', script, `${await folderOf($)}/${EGG}`], { timeoutMs: BODY_TIMEOUT_MS }).catch(() => null)
+  if (!work) return NO_NODE
+
+  return work.exitCode === 0 ? null : work.stderr || 'its body is not complete.'
 }
 
 export async function readEggIdentity($: EngineInterface) {

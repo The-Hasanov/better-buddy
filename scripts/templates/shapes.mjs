@@ -1,12 +1,8 @@
-const short = value => String(Math.round(value * 100) / 100)
-const write = value => (Array.isArray(value) ? `[${value.map(write).join(', ')}]` : short(value))
-const optionsOf = ({ blend, turn, pair } = {}) =>
-  [turn && `turn: [${turn.map(angle => `${short(angle)} deg`).join(', ')}]`, pair && 'pair: true', blend !== undefined && `blend: ${short(blend)}`].filter(Boolean).map(option => `, ${option}`).join('')
+const sizeOf = d => (Array.isArray(d) ? d : [d, d, d])
 
-export const ball = (at, d, options) => `ball(${write(at)}, d: ${write(d)}${optionsOf(options)})`
-export const limb = (points, d, options) => `limb(${write(points)}, d: ${write(d)}${optionsOf(options)})`
-export const slab = (outline, thickness, at, { round = 2.4, ...options } = {}) =>
-  `slab(polygon(${write(outline)}), ${short(thickness)}, on: xz, round: ${short(round)}, at: ${write(at)}${optionsOf(options)})`
+export const ball = (at, d, options) => ({ kind: 'ball', at, d: sizeOf(d), ...options })
+export const limb = (points, d, options) => ({ kind: 'limb', points, sizes: points.map((_, index) => sizeOf(Array.isArray(d) ? d[index] : d)), ...options })
+export const slab = (outline, thickness, at, { round = 2.4, ...options } = {}) => ({ kind: 'slab', outline, thickness, at, round, ...options })
 
 const radians = degrees => (degrees * Math.PI) / 180
 

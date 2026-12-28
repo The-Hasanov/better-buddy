@@ -109,6 +109,8 @@ export const cleanName = (text: string) => {
   return name.length >= SHORTEST_NAME && /[\p{L}\p{N}]{2}/u.test(name) ? name : null
 }
 
+export const canGrow = ({ kind = 'creature', species }: Identity) => kind !== 'creature' || SPECIES.some(([name]) => name === species)
+
 export const rollIdentity = (random: Random, now: number, origin: Origin = 'egg'): Identity => {
   const { species, look, kind } = pick(CANDIDATES[origin], random)
   const element = pick(ELEMENT_NAMES, random)

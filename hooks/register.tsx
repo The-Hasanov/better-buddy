@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Act, CarLook, Cue, EggWork, Identity, Kind, PackedModel, Size as BuddySize, Stage, Stats, Visit } from '../types'
-import { banishBuddy, exportBuddy, readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, saveBuddy, saveIdentity, seatBuddy, seatHatchling, writeEgg, writeEggModel } from './home'
+import type { Act, CarLook, Cue, Identity, Kind, PackedModel, Size as BuddySize, Stage, Stats, Visit } from '../types'
+import { banishBuddy, exportBuddy, makeEggBody, readAllBuddies, readCurrentBuddy, readEggIdentity, readReadyEgg, saveBuddy, saveIdentity, seatBuddy, seatHatchling, writeEgg, writeEggModel } from './home'
 import type { Buddy } from './home'
 import type { PadMessage } from './pad'
 import type { Canvas, PetProps, PictureFrame } from './pet'
@@ -19,7 +19,7 @@ import { buildCar, CARS, PAINT_NAMES } from './car'
 import { buildImp, buildMuse } from './characters'
 import { renderParts } from './render'
 import type { Size } from './render'
-import { cleanName, isNameTaken, pickFreeName, rollIdentity } from './roll'
+import { canGrow, cleanName, isNameTaken, pickFreeName, rollIdentity } from './roll'
 import { countVisits, findBestFriend, forgetBuddy, growFriendship, inventTalk, readMemories, remember } from './social'
 import { cleanLine, describeBriefly, describeCard, describeSelf, drawCard, pickLine, titleOf } from './voice'
 import type { Bond, Occasion } from './voice'
@@ -37,10 +37,7 @@ const GIFT_ID = 'gift'
 const GIFT_OPENED_KEY = 'isGiftOpened'
 const BUILDERS: Partial<Record<Kind, (identity: Identity) => PackedModel>> = { muse: buildMuse, imp: buildImp }
 const HIDDEN_KEY = 'isHidden'
-const EGG_PULSE_KEY = 'eggPulse'
-const HATCHER = 'better-buddy:hatcher'
 const OPEN_EGG = 'Open the egg'
-const HATCHER_STATUS = 'Something moves in the egg...'
 const SIZE_ROWS: Record<BuddySize, number> = { tiny: 6, small: 8, medium: 10, large: 12 }
 const SIZES = Object.keys(SIZE_ROWS) as BuddySize[]
 const READY_EGG_ROWS = 9
@@ -80,8 +77,6 @@ const BUBBLE_BOTTOM = 7
 const SPEECH_MS = 8_000
 const TYPING_MS = 2_000
 const EGG_CHECK_MS = 2_000
-const EGG_PULSE_LIFE_MS = 10_000
-const ACTIVE_STATUSES: readonly string[] = ['pending', 'running', 'waiting']
 const DAMAGED_BUDDY = 'Your buddy cannot wake: a file in ~/.claude/better-buddy is damaged. Repair identity.json or model.json there, then try again.'
 const DAY_MS = 86_400_000
 const LONG_TURN_MS = 15_000
@@ -99,7 +94,7 @@ const cueAtom = atom({ plugin: 'better-buddy', key: 'cue' } as const, null as Cu
 const typingAtom = atom({ plugin: 'better-buddy', key: 'isTyping' } as const, false)
 const eggAtom = atom({ plugin: 'better-buddy', key: 'egg' } as const, null as Identity | null)
 const eggReadyAtom = atom({ plugin: 'better-buddy', key: 'isEggReady' } as const, false)
-const eggWorkAtom = atom({ plugin: 'better-buddy', key: 'eggWork' } as const, 'none' as EggWork)
+const eggGrowingAtom = atom({ plugin: 'better-buddy', key: 'isEggGrowing' } as const, false)
 const stageAtom = atom({ plugin: 'better-buddy', key: 'stage' } as const, null as Stage | null)
 const visitAtom = atom({ plugin: 'better-buddy', key: 'visit' } as const, null as Visit | null)
 const eggTickAtom = atom({ plugin: 'better-buddy', key: 'eggTick' } as const, 0)
@@ -208,7 +203,7 @@ const speak = async ($: EngineInterface, identity: Identity, occasion: Occasion,
   await say($, thought ?? (overheard && occasion === 'done' ? null : pickLine(occasion, identity)))
 }
 
-const isEggInFront = async ($: EngineInterface) => (await read($, eggWorkAtom)) === 'here' && (await read($, eggAtom)) !== null && !(await read($, eggReadyAtom))
+const isEggInFront = async ($: EngineInterface) => (await read($, eggGrowingAtom)) && (await read($, eggAtom)) !== null && !(await read($, eggReadyAtom))
 
 const react = async ($: EngineInterface, occasion: Occasion, overheard?: string) => {
   const identity = await read($, identityAtom)
@@ -329,57 +324,35 @@ const watchEgg = ($: EngineInterface) => {
   })
 }
 
-type EggPulse = { eggId: string; sessionId: string; at: number }
+const endEggGrowth = ($: EngineInterface) => {
+  eggCheck?.cancel()
 
-const isHatcherAtWork = async ($: EngineInterface) => (await $.agent.list()).some(({ type, status }) => type === HATCHER && ACTIVE_STATUSES.includes(status))
-
-const findEggWork = async ($: EngineInterface, { id }: Identity): Promise<EggWork> => {
-  const pulse = (await $.store.get(EGG_PULSE_KEY)) as EggPulse | undefined
-  const isAlive = pulse?.eggId === id && (await $.clock.now()) - pulse.at < EGG_PULSE_LIFE_MS
-  const isElsewhere = isAlive && pulse.sessionId !== (await $.session.id())
-  if (await isHatcherAtWork($)) return 'here'
-
-  return isElsewhere ? 'elsewhere' : 'none'
-}
-
-const keepEggPulse = async ($: EngineInterface, { id }: Identity) => {
-  const pulse: EggPulse = { eggId: id, sessionId: await $.session.id(), at: await $.clock.now() }
-  await $.store.set(EGG_PULSE_KEY, pulse)
-}
-
-const endEggWork = async ($: EngineInterface) => {
-  await update($, eggWorkAtom, () => 'none')
-  await $.store.delete(EGG_PULSE_KEY)
-}
-
-const followEggWork = async ($: EngineInterface, egg: Identity) => {
-  const work = await findEggWork($, egg)
-  const hasStopped = work === 'none' && (await read($, eggWorkAtom)) === 'here'
-  if (!hasStopped) {
-    await update($, eggWorkAtom, () => work)
-    if (work === 'here') await keepEggPulse($, egg)
-    return
-  }
-
-  const latest = await refreshEgg($)
-  if (!latest.egg || latest.isReady) return
-
-  await endEggWork($)
-  $.ui.toast(`The egg stopped. To continue, run /${COMMAND}, select the egg and press Enter.`, { timeoutMs: HELP_TOAST_MS })
+  return update($, eggGrowingAtom, () => false)
 }
 
 const invitePersonWhenReady = async ($: EngineInterface) => {
   const { egg, isReady } = await refreshEgg($)
-  if (egg && !isReady) {
-    await followEggWork($, egg)
-    return
-  }
+  if (egg && !isReady) return
 
-  eggCheck?.cancel()
+  await endEggGrowth($)
   if (!isReady) return
 
   wobbleReadyEgg($)
   $.ui.toast(`Your egg is ready! Click it, or run /${COMMAND}.`)
+}
+
+const askForHelp = ($: EngineInterface, problem: string) => {
+  $.ui.toast(`The egg needs help: ${problem.trim().slice(0, EXCERPT)} Then run /${COMMAND} to try again.`, { timeoutMs: HELP_TOAST_MS })
+}
+
+const growEgg = async ($: EngineInterface) => {
+  await update($, eggGrowingAtom, () => true)
+  watchEgg($)
+  const problem = await makeEggBody($)
+  if (!problem) return
+
+  await endEggGrowth($)
+  askForHelp($, problem)
 }
 
 const wakeUp = async ($: EngineInterface) => {
@@ -387,10 +360,7 @@ const wakeUp = async ($: EngineInterface) => {
   await update($, hiddenAtom, () => wasHidden)
   await update($, visitAtom, () => null)
   const { egg, isReady } = await refreshEgg($)
-  if (egg && !isReady) {
-    await followEggWork($, egg)
-    watchEgg($)
-  }
+  if (egg && !isReady && canGrow(egg)) void growEgg($)
   if (isReady) wobbleReadyEgg($)
 
   const buddy = await readCurrentBuddy($)
@@ -436,27 +406,6 @@ const layEgg = async ($: EngineInterface) => {
   await refreshEgg($)
 }
 
-const askForHelp = ($: EngineInterface, problem: string) => {
-  $.ui.toast(`The egg needs help: ${problem.trim().slice(0, EXCERPT)} Then run /${COMMAND} to try again.`, { timeoutMs: HELP_TOAST_MS })
-}
-
-const startHatcher = async ($: EngineInterface) => {
-  const { deny } = await $.agent.spawn({ subagentType: HATCHER, description: 'An egg', prompt: 'Make the body of the pet in the egg.' })
-  if (deny) askForHelp($, deny)
-
-  return !deny
-}
-
-const warmEgg = async ($: EngineInterface, egg: Identity) => {
-  const work = await findEggWork($, egg)
-  if (work === 'none') {
-    await keepEggPulse($, egg)
-    if (await startHatcher($)) await update($, eggWorkAtom, () => 'here')
-    else await endEggWork($)
-  }
-  watchEgg($)
-}
-
 const hatchAtOnce = async ($: EngineInterface, model: PackedModel) => {
   await writeEggModel($, model)
   await refreshEgg($)
@@ -464,7 +413,8 @@ const hatchAtOnce = async ($: EngineInterface, model: PackedModel) => {
 }
 
 const startEgg = async ($: EngineInterface) => {
-  if (!(await read($, eggAtom))) await layEgg($)
+  const found = await read($, eggAtom)
+  if (!found || !canGrow(found)) await layEgg($)
   const egg = await read($, eggAtom)
   const build = egg?.kind && BUILDERS[egg.kind]
   if (build) {
@@ -472,15 +422,9 @@ const startEgg = async ($: EngineInterface) => {
     return null
   }
 
-  if (egg) void warmEgg($, egg)
+  if (!(await read($, eggGrowingAtom))) void growEgg($)
 
-  return `${egg ? eggNameOf(egg) : 'An egg...'} Something moves in it. Continue your work: the egg calls you when it is ready. This uses your plan limits.`
-}
-
-const checkHatcherResult = async ($: EngineInterface, answer: string) => {
-  const { egg, isReady } = await refreshEgg($)
-  await endEggWork($)
-  if (egg && !isReady) askForHelp($, answer || 'the work stopped too early.')
+  return `${egg ? eggNameOf(egg) : 'An egg...'} Something moves in it. Continue your work: the egg calls you in about one minute.`
 }
 
 const loadBuddies = async ($: EngineInterface) => {
@@ -1120,15 +1064,14 @@ const GIFT_TEXT = {
   hint: 'Enter: open the gift',
 }
 
-const describeEgg = (egg: Identity | null, isReady: boolean, work: EggWork) => {
+const describeEgg = (egg: Identity | null, isReady: boolean, isGrowing: boolean) => {
   if (isReady) return { title: 'Your egg is ready!', lines: ['Something wants to come out.'], hint: 'Enter: open the egg' }
-  if (egg && work === 'none') return { title: eggNameOf(egg), lines: ['It does not grow now.', 'You can continue the work on it.', 'This uses your plan limits.'], hint: 'Enter: continue' }
-  if (egg && work === 'elsewhere') return { title: eggNameOf(egg), lines: ['It grows in a different session.', 'It calls you when it is ready.'], hint: 'Enter: back to work' }
-  if (egg) return { title: eggNameOf(egg), lines: ['It grows in the background.', 'It calls you when it is ready.'], hint: 'Enter: back to work' }
+  if (egg && !isGrowing) return { title: eggNameOf(egg), lines: ['It does not grow now.', 'You can try again.'], hint: 'Enter: try again' }
+  if (egg) return { title: eggNameOf(egg), lines: ['It grows for about one minute.', 'It calls you when it is ready.'], hint: 'Enter: back to work' }
 
   return {
     title: 'A new egg',
-    lines: ['Who is in it?', '', 'A new creature with its own element,', 'body and character.', '', 'It grows in the background and uses', 'your plan limits. Your other buddies', 'stay with you.'],
+    lines: ['Who is in it?', '', 'A new creature with its own element,', 'body and character.', '', 'It grows for about one minute.', 'Your other buddies stay with you.'],
     hint: 'Enter: get this egg',
   }
 }
@@ -1259,20 +1202,6 @@ export const register: Register = (on, options) => {
 
     return next(e)
   })
-
-  on('agent.offer', { agent: HATCHER }, () => ({ isOffered: false }))
-
-  on('agent.report', async ($, e, next) => {
-    if (e.subagentType !== HATCHER) return next(e)
-
-    await checkHatcherResult($, e.text)
-
-    return { consumed: 'The egg shows the result.' }
-  })
-
-  on('ui.render', { component: 'AgentRow' }, ($, e, next) =>
-    next(e.props.type === HATCHER ? { ...e, props: { ...e.props, label: HATCHER_STATUS } } : e),
-  )
 
   on('ui.message', async ($, e, next) => {
     const { picture, propsWithoutModel, touch, buddyId, isRevealed, isSceneOver, key, clickAt, viewer: seenViewer } = e.data as PetMessage
@@ -1465,7 +1394,7 @@ export const register: Register = (on, options) => {
     const speech = await read($, speechAtom)
     const isGiftHere = await read($, giftAtom)
     const isGift = stage.buddyId === GIFT_ID
-    const eggText = isGift ? GIFT_TEXT : describeEgg(egg, isEggReady, await read($, eggWorkAtom))
+    const eggText = isGift ? GIFT_TEXT : describeEgg(egg, isEggReady, await read($, eggGrowingAtom))
     const title = identity ? titleOf(identity) : eggText.title
     const color = identity ? RARITY_COLORS[identity.rarity] : EGG_COLOR
     const { bodyColumns: columns, scroll } = e.props
